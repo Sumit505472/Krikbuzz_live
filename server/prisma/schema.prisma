@@ -1,0 +1,252 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  FAN
+  ADMIN
+}
+
+enum MatchStatus {
+  SCHEDULED
+  LIVE
+  COMPLETED
+  ABANDONED
+}
+
+enum MatchRunStatus {
+  LIVE
+  COMPLETED
+  ABANDONED
+}
+
+enum InningsStatus {
+  UPCOMING
+  LIVE
+  COMPLETED
+}
+
+enum OverStatus {
+  UPCOMING
+  LIVE
+  COMPLETED
+}
+
+enum ExtraType {
+  WIDE
+  NO_BALL
+  BYE
+  LEG_BYE
+  PENALTY
+}
+
+enum CommentaryStatus {
+  PENDING
+  GENERATED
+  FAILED
+}
+
+enum PredictionBucket {
+  RUNS_0_TO_5
+  RUNS_6_TO_10
+  RUNS_11_PLUS
+}
+
+model User {
+  id           String        @id @default(cuid())
+  name         String
+  email        String        @unique
+  passwordHash String
+  role         UserRole      @default(FAN)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  predictions  Prediction[]
+  chatMessages ChatMessage[]
+}
+
+model Team {
+  id               String     @id @default(cuid())
+  name             String
+  abbreviation     String     @unique
+  players          Player[]
+  teamAMatches     Match[]    @relation("MatchTeamA")
+  teamBMatches     Match[]    @relation("MatchTeamB")
+  battingInnings   Innings[]  @relation("BattingTeam")
+  bowlingInnings   Innings[]  @relation("BowlingTeam")
+  wonMatchRuns     MatchRun[] @relation("MatchRunWinner")
+}
+
+model Player {
+  id                   String    @id @default(cuid())
+  name                 String
+  teamId               String
+  battingOrder         Int
+  canBowl              Boolean   @default(false)
+  team                 Team      @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  strikerInnings       Innings[] @relation("InningsStriker")
+  nonStrikerInnings    Innings[] @relation("InningsNonStriker")
+  bowlerInnings        Innings[] @relation("InningsBowler")
+  batterBalls          Ball[]    @relation("BallBatter")
+  nonStrikerBalls      Ball[]    @relation("BallNonStriker")
+  bowlerBalls          Ball[]    @relation("BallBowler")
+  dismissedPlayerBalls Ball[]    @relation("BallDismissedPlayer")
+
+  @@unique([teamId, battingOrder])
+}
+
+model Match {
+  id              String      @id @default(cuid())
+  teamAId         String
+  teamBId         String
+  status          MatchStatus @default(SCHEDULED)
+  currentSeq      Int         @default(0)
+  oversPerInnings Int         @default(20)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  teamA           Team        @relation("MatchTeamA", fields: [teamAId], references: [id], onDelete: Restrict)
+  teamB           Team        @relation("MatchTeamB", fields: [teamBId], references: [id], onDelete: Restrict)
+  matchRuns       MatchRun[]
+  balls           Ball[]
+  chatMessages    ChatMessage[]
+
+  @@index([status])
+  @@index([teamAId])
+  @@index([teamBId])
+}
+
+model MatchRun {
+  id        String         @id @default(cuid())
+  matchId   String
+  runNumber Int
+  status    MatchRunStatus @default(LIVE)
+  startedAt DateTime       @default(now())
+  endedAt   DateTime?
+  winnerId  String?
+  match     Match          @relation(fields: [matchId], references: [id], onDelete: Restrict)
+  winner    Team?          @relation("MatchRunWinner", fields: [winnerId], references: [id], onDelete: Restrict)
+  innings   Innings[]
+
+  @@unique([matchId, runNumber])
+  @@unique([id, matchId])
+  @@index([matchId, status])
+  @@index([winnerId])
+}
+
+model Innings {
+  id              String        @id @default(cuid())
+  matchRunId      String
+  matchId         String
+  inningsNumber   Int
+  battingTeamId   String
+  bowlingTeamId   String
+  totalRuns       Int           @default(0)
+  wickets         Int           @default(0)
+  legalBalls      Int           @default(0)
+  target          Int?
+  strikerId       String?
+  nonStrikerId    String?
+  bowlerId        String?
+  nextBatterIndex Int           @default(0)
+  status          InningsStatus @default(UPCOMING)
+  aiSummary       String?
+  matchRun        MatchRun      @relation(fields: [matchRunId, matchId], references: [id, matchId], onDelete: Restrict)
+  battingTeam     Team          @relation("BattingTeam", fields: [battingTeamId], references: [id], onDelete: Restrict)
+  bowlingTeam     Team          @relation("BowlingTeam", fields: [bowlingTeamId], references: [id], onDelete: Restrict)
+  striker         Player?       @relation("InningsStriker", fields: [strikerId], references: [id], onDelete: Restrict)
+  nonStriker      Player?       @relation("InningsNonStriker", fields: [nonStrikerId], references: [id], onDelete: Restrict)
+  bowler          Player?       @relation("InningsBowler", fields: [bowlerId], references: [id], onDelete: Restrict)
+  overs           Over[]
+
+  @@unique([matchRunId, inningsNumber])
+  @@unique([id, matchId])
+  @@index([battingTeamId])
+  @@index([bowlingTeamId])
+}
+
+model Over {
+  id          String     @id @default(cuid())
+  inningsId   String
+  matchId     String
+  overNumber  Int
+  totalRuns   Int        @default(0)
+  legalBalls  Int        @default(0)
+  status      OverStatus @default(UPCOMING)
+  startedAt   DateTime?
+  completedAt DateTime?
+  scoredAt    DateTime?
+  innings     Innings    @relation(fields: [inningsId, matchId], references: [id, matchId], onDelete: Restrict)
+  balls       Ball[]
+  predictions Prediction[]
+
+  @@unique([inningsId, overNumber])
+  @@unique([id, matchId])
+}
+
+model Ball {
+  id                String           @id @default(cuid())
+  matchId           String
+  overId            String
+  seq               Int
+  deliveryNumber    Int
+  batterId          String
+  nonStrikerId      String
+  bowlerId          String
+  batterRuns        Int              @default(0)
+  extraRuns         Int              @default(0)
+  extraType         ExtraType?
+  isLegal           Boolean          @default(true)
+  isWicket          Boolean          @default(false)
+  dismissedPlayerId String?
+  scoreAfter        Int
+  wicketsAfter      Int
+  legalBallsAfter   Int
+  commentary        String?
+  commentaryStatus  CommentaryStatus @default(PENDING)
+  createdAt         DateTime         @default(now())
+  match             Match            @relation(fields: [matchId], references: [id], onDelete: Restrict)
+  over              Over             @relation(fields: [overId, matchId], references: [id, matchId], onDelete: Restrict)
+  batter            Player           @relation("BallBatter", fields: [batterId], references: [id], onDelete: Restrict)
+  nonStriker        Player           @relation("BallNonStriker", fields: [nonStrikerId], references: [id], onDelete: Restrict)
+  bowler            Player           @relation("BallBowler", fields: [bowlerId], references: [id], onDelete: Restrict)
+  dismissedPlayer   Player?          @relation("BallDismissedPlayer", fields: [dismissedPlayerId], references: [id], onDelete: Restrict)
+
+  @@unique([matchId, seq])
+  @@unique([overId, deliveryNumber])
+  @@index([batterId, matchId])
+  @@index([nonStrikerId])
+  @@index([bowlerId, matchId])
+  @@index([dismissedPlayerId])
+}
+
+model Prediction {
+  id        String           @id @default(cuid())
+  userId    String
+  overId    String
+  bucket    PredictionBucket
+  points    Int?
+  scoredAt  DateTime?
+  createdAt DateTime         @default(now())
+  user      User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  over      Over             @relation(fields: [overId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, overId])
+  @@index([overId])
+  @@index([userId, points])
+}
+
+model ChatMessage {
+  id        String   @id @default(cuid())
+  userId    String
+  matchId   String
+  text      String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Restrict)
+
+  @@index([matchId, createdAt])
+}

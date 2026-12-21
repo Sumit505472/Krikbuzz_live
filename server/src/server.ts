@@ -1,33 +1,127 @@
 import { createServer } from "node:http";
 import app from "./app.js";
+import { connectDatabase, disconnectDatabase } from "./config/prisma.js";
 import { env } from "./config/env.js";
+import { connectRedis, disconnectRedis } from "./config/redis.js";
+import { withTimeout } from "./utils/withTimeout.js";
 
 const server = createServer(app);
-
-server.listen(env.PORT, () => {
-  console.log(`Krikbuzz Live API listening on port ${env.PORT}`);
-});
+const SHUTDOWN_TIMEOUT_MS = 15_000;
 
 let isShuttingDown = false;
+let startupPromise: Promise<void> | undefined;
 
-const shutdown = (signal: NodeJS.Signals) => {
+const getErrorName = (error: unknown): string =>
+  error instanceof Error ? error.name : "UnknownError";
+
+const listen = (): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const handleError = (error: Error) => {
+      server.off("error", handleError);
+      reject(error);
+    };
+
+    server.once("error", handleError);
+    server.listen(env.PORT, () => {
+      server.off("error", handleError);
+      console.log(`Krikbuzz Live API listening on port ${env.PORT}`);
+      resolve();
+    });
+  });
+
+async function startServer(): Promise<void> {
+  await withTimeout(
+    connectDatabase(),
+    10_000,
+    "PostgreSQL connection timed out during startup",
+  );
+
+  if (isShuttingDown) {
+    return;
+  }
+
+  await connectRedis();
+
+  if (isShuttingDown) {
+    return;
+  }
+
+  await listen();
+}
+
+const closeHttpServer = (): Promise<void> =>
+  new Promise((resolve, reject) => {
+    server.close((error) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+
+      resolve();
+    });
+  });
+
+async function shutdown(signal: string): Promise<void> {
   if (isShuttingDown) {
     return;
   }
 
   isShuttingDown = true;
-  console.log(`${signal} received; closing HTTP server`);
+  console.log(`${signal} received; shutting down`);
 
-  server.close((error) => {
-    if (error) {
-      console.error("Failed to close HTTP server cleanly", error);
-      process.exitCode = 1;
-      return;
+  const forceExitTimer = setTimeout(() => {
+    console.error("Shutdown timed out; forcing process exit");
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  forceExitTimer.unref();
+
+  try {
+    await startupPromise?.catch(() => undefined);
+
+    if (server.listening) {
+      try {
+        await closeHttpServer();
+      } catch (error) {
+        console.error(`HTTP server shutdown failed (${getErrorName(error)})`);
+        process.exitCode = 1;
+      }
     }
 
-    console.log("HTTP server closed");
-  });
-};
+    try {
+      await disconnectDatabase();
+    } catch (error) {
+      console.error(`PostgreSQL shutdown failed (${getErrorName(error)})`);
+      process.exitCode = 1;
+    }
 
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+    try {
+      await disconnectRedis();
+    } catch (error) {
+      console.error(`Redis shutdown failed (${getErrorName(error)})`);
+      process.exitCode = 1;
+    }
+
+    if (process.exitCode !== 1) {
+      console.log("Server dependencies disconnected");
+    }
+  } catch (error) {
+    console.error(`Startup cleanup failed (${getErrorName(error)})`);
+    process.exitCode = 1;
+  } finally {
+    clearTimeout(forceExitTimer);
+  }
+}
+
+process.on("SIGINT", (signal) => {
+  void shutdown(signal);
+});
+process.on("SIGTERM", (signal) => {
+  void shutdown(signal);
+});
+
+startupPromise = startServer();
+void startupPromise.catch((error: unknown) => {
+  console.error(`Server startup failed (${getErrorName(error)})`);
+  process.exitCode = 1;
+  void shutdown("Startup failure");
+});

@@ -7,6 +7,20 @@ const envSchema = z.object({
     .enum(["development", "test", "production"])
     .default("development"),
   CLIENT_URL: z.string().url().default("http://localhost:5173"),
+  DATABASE_URL: z.string().url(),
+  REDIS_URL: z.string().url(),
 });
 
-export const env = envSchema.parse(process.env);
+const parsedEnv = envSchema.safeParse(process.env);
+
+if (!parsedEnv.success) {
+  const invalidVariables = [
+    ...new Set(parsedEnv.error.issues.map((issue) => issue.path.join("."))),
+  ];
+
+  throw new Error(
+    `Invalid environment variables: ${invalidVariables.join(", ")}`,
+  );
+}
+
+export const env = parsedEnv.data;

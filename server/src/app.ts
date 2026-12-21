@@ -5,14 +5,25 @@ import { env } from "./config/env.js";
 import { errorMiddleware } from "./middleware/error.middleware.js";
 import { notFoundMiddleware } from "./middleware/notFound.middleware.js";
 import { healthRouter } from "./routes/health.routes.js";
+import {
+  createReadyRouter,
+  type ReadinessChecks,
+} from "./routes/ready.routes.js";
 
-const app = express();
+export function createApp(readinessChecks?: ReadinessChecks) {
+  const app = express();
 
-app.use(helmet());
-app.use(cors({ origin: env.CLIENT_URL }));
-app.use(express.json({ limit: "10kb" }));
-app.use("/api/health", healthRouter);
-app.use(notFoundMiddleware);
-app.use(errorMiddleware);
+  app.use(helmet());
+  app.use(cors({ origin: env.CLIENT_URL }));
+  app.use(express.json({ limit: "10kb" }));
+  app.use("/api/health", healthRouter);
+  app.use("/api/ready", createReadyRouter(readinessChecks));
+  app.use(notFoundMiddleware);
+  app.use(errorMiddleware);
+
+  return app;
+}
+
+const app = createApp();
 
 export default app;
