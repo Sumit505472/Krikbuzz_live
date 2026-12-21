@@ -691,6 +691,11 @@ describe("simulateNextDelivery", () => {
     const fixture = await createFixture({ currentSeq: 17 });
 
     await prisma.$executeRaw`
+      CREATE TABLE IF NOT EXISTS "SimulatorTestFailureTargets" (
+        "matchId" text PRIMARY KEY
+      )
+    `;
+    await prisma.$executeRaw`
       DROP TRIGGER IF EXISTS "krikbuzz_test_fail_ball_insert" ON "Ball"
     `;
     await prisma.$executeRaw`
@@ -699,7 +704,14 @@ describe("simulateNextDelivery", () => {
       LANGUAGE plpgsql
       AS $$
       BEGIN
-        RAISE EXCEPTION 'controlled test failure';
+        IF EXISTS (
+          SELECT 1
+          FROM "SimulatorTestFailureTargets"
+          WHERE "matchId" = NEW."matchId"
+        ) THEN
+          RAISE EXCEPTION 'controlled test failure';
+        END IF;
+        RETURN NEW;
       END;
       $$
     `;
@@ -708,6 +720,10 @@ describe("simulateNextDelivery", () => {
       BEFORE INSERT ON "Ball"
       FOR EACH ROW
       EXECUTE FUNCTION "krikbuzz_test_fail_ball_insert"()
+    `;
+    await prisma.$executeRaw`
+      INSERT INTO "SimulatorTestFailureTargets" ("matchId")
+      VALUES (${fixture.matchId})
     `;
 
     try {
@@ -720,6 +736,13 @@ describe("simulateNextDelivery", () => {
       `;
       await prisma.$executeRaw`
         DROP FUNCTION IF EXISTS "krikbuzz_test_fail_ball_insert"()
+      `;
+      await prisma.$executeRaw`
+        DELETE FROM "SimulatorTestFailureTargets"
+        WHERE "matchId" = ${fixture.matchId}
+      `;
+      await prisma.$executeRaw`
+        DROP TABLE IF EXISTS "SimulatorTestFailureTargets"
       `;
     }
 
