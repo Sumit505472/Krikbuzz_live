@@ -1,5 +1,5 @@
 import type { RequestHandler } from "express";
-import { login, signup } from "../services/auth.service.js";
+import { login, signup, toPublicUser } from "../services/auth.service.js";
 import { AppError } from "../utils/AppError.js";
 import {
   loginSchema,
@@ -32,4 +32,17 @@ export const loginController: RequestHandler = async (
 
   const result = await login(parsedInput.data);
   response.status(200).json(result);
+};
+
+export const profileController: RequestHandler = (
+  request,
+  response,
+  next,
+): void => {
+  if (!request.user) {
+    next(new AppError("Authentication required", 401));
+    return;
+  }
+
+  response.json({ user: toPublicUser(request.user) });
 };

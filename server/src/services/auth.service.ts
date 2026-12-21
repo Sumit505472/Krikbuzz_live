@@ -6,7 +6,7 @@ import type { LoginInput, SignupInput } from "../validators/auth.validator.js";
 
 const BCRYPT_COST = 12;
 
-type PublicUser = {
+export type PublicUser = {
   id: string;
   name: string;
   email: string;
@@ -27,7 +27,7 @@ function isUniqueConstraintError(error: unknown): boolean {
   );
 }
 
-function toPublicUser(user: {
+export function toPublicUser(user: {
   id: string;
   name: string;
   email: string;
