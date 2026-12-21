@@ -4,6 +4,7 @@ import helmet from "helmet";
 import { env } from "./config/env.js";
 import { errorMiddleware } from "./middleware/error.middleware.js";
 import { notFoundMiddleware } from "./middleware/notFound.middleware.js";
+import { authRouter } from "./routes/auth.routes.js";
 import { healthRouter } from "./routes/health.routes.js";
 import {
   createReadyRouter,
@@ -16,6 +17,7 @@ export function createApp(readinessChecks?: ReadinessChecks) {
   app.use(helmet());
   app.use(cors({ origin: env.CLIENT_URL }));
   app.use(express.json({ limit: "10kb" }));
+  app.use("/api/auth", authRouter);
   app.use("/api/health", healthRouter);
   app.use("/api/ready", createReadyRouter(readinessChecks));
   app.use(notFoundMiddleware);
