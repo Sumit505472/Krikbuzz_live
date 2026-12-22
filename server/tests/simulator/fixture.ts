@@ -23,6 +23,7 @@ export interface SimulatorFixture {
 export interface SimulatorFixtureOptions {
   maxOvers?: number;
   currentSeq?: number;
+  matchId?: string;
 }
 
 export async function createSimulatorFixture(
@@ -85,6 +86,7 @@ export async function createSimulatorFixture(
 
     const match = await transaction.match.create({
       data: {
+        ...(options.matchId ? { id: options.matchId } : {}),
         teamAId: teamA.id,
         teamBId: teamB.id,
         status: MatchStatus.LIVE,

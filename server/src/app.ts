@@ -6,6 +6,7 @@ import { errorMiddleware } from "./middleware/error.middleware.js";
 import { notFoundMiddleware } from "./middleware/notFound.middleware.js";
 import { authRouter } from "./routes/auth.routes.js";
 import { healthRouter } from "./routes/health.routes.js";
+import { matchRouter } from "./routes/match.routes.js";
 import {
   createReadyRouter,
   type ReadinessChecks,
@@ -18,6 +19,7 @@ export function createApp(readinessChecks?: ReadinessChecks) {
   app.use(cors({ origin: env.CLIENT_URL }));
   app.use(express.json({ limit: "10kb" }));
   app.use("/api/auth", authRouter);
+  app.use("/api/matches", matchRouter);
   app.use("/api/health", healthRouter);
   app.use("/api/ready", createReadyRouter(readinessChecks));
   app.use(notFoundMiddleware);
