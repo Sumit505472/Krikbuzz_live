@@ -1,0 +1,134 @@
+export interface User {
+  id: string;
+  name: string;
+  email: string;
+  role: "admin" | "fan";
+}
+
+export interface Credentials {
+  token: string;
+  user: User;
+}
+
+export interface Team {
+  id: string;
+  name: string;
+  abbreviation: string;
+}
+
+export interface Player {
+  id: string;
+  name: string;
+}
+
+export interface Score {
+  totalRuns: number;
+  wickets: number;
+  legalBalls: number;
+  overs: string;
+  runRate: number;
+}
+
+export interface Ball {
+  type: "ball";
+  matchId: string;
+  matchRunId: string;
+  seq: number;
+  innings: number;
+  over: number;
+  deliveryNumber: number;
+  batter: Player;
+  nonStriker: Player;
+  bowler: Player;
+  batterRuns: number;
+  extraRuns: number;
+  extraType: "WIDE" | "NO_BALL" | "BYE" | "LEG_BYE" | "PENALTY" | null;
+  totalRuns: number;
+  isLegal: boolean;
+  isWicket: boolean;
+  dismissedPlayer: Player | null;
+  score: Score;
+  commentary: string | null;
+  timestamp: string;
+}
+
+export interface MatchInfo {
+  id: string;
+  status: "scheduled" | "live" | "completed" | "abandoned";
+  teamA: Team;
+  teamB: Team;
+  oversPerInnings: number;
+}
+
+export interface MatchSummary extends Omit<MatchInfo, "oversPerInnings"> {
+  currentMatchRunId: string | null;
+  inningsNumber: number | null;
+  battingTeam: Team | null;
+  bowlingTeam: Team | null;
+  score: (Score & { target: number | null }) | null;
+  currentSeq: number;
+}
+
+type SquadPlayer = Player & { battingOrder: number };
+
+export interface Innings extends Score {
+  inningsNumber: number;
+  battingTeam: Team;
+  bowlingTeam: Team;
+  target: number | null;
+  remainingRuns: number | null;
+  requiredRunRate: number | null;
+  remainingLegalDeliveries: number;
+  striker: SquadPlayer | null;
+  nonStriker: SquadPlayer | null;
+  bowler: SquadPlayer | null;
+  currentOver: {
+    overNumber: number;
+    status: "upcoming" | "live" | "completed";
+    totalRuns: number;
+    legalBalls: number;
+    deliveryCount: number;
+  } | null;
+}
+
+export interface MatchSnapshot {
+  match: MatchInfo;
+  currentMatchRunId: string | null;
+  currentInnings: Innings | null;
+  last12Deliveries: Ball[];
+  currentSeq: number;
+}
+
+export interface Scorecard {
+  matchId: string;
+  matchRunId: string | null;
+  ballsFacedConvention: string;
+  innings: Array<{
+    inningsNumber: number;
+    battingTeam: Team;
+    bowlingTeam: Team;
+    batting: Array<{
+      playerId: string;
+      name: string;
+      runs: number;
+      ballsFaced: number;
+      fours: number;
+      sixes: number;
+      strikeRate: number;
+      dismissalStatus: "out" | "not_out" | "did_not_bat";
+    }>;
+    bowling: Array<{
+      playerId: string;
+      name: string;
+      legalBalls: number;
+      overs: string;
+      runsConceded: number;
+      wickets: number;
+      economyRate: number;
+    }>;
+    summary: Score & {
+      target: number | null;
+      extras: { total: number; wides: number; noBalls: number };
+    };
+  }>;
+}

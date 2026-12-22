@@ -1,0 +1,34 @@
+import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
+import { logout, type AuthState } from "../features/auth/authSlice";
+import { apiUrl } from "./config";
+
+const protectedEndpoints = new Set(["getMe", "simulate"]);
+export const authState = (state: unknown) => (state as { auth: AuthState }).auth;
+
+const request = fetchBaseQuery({
+  baseUrl: apiUrl,
+  timeout: 10_000,
+  prepareHeaders(headers, { getState, endpoint }) {
+    const { token } = authState(getState());
+    if (token && protectedEndpoints.has(endpoint)) headers.set("Authorization", `Bearer ${token}`);
+    return headers;
+  },
+});
+
+export const baseApi = createApi({
+  reducerPath: "api",
+  async baseQuery(args: Parameters<typeof request>[0], api, options) {
+    const session = authState(api.getState()).session;
+    const result = await request(args, api, options);
+    if (result.error?.status === 401 && protectedEndpoints.has(api.endpoint) &&
+        session === authState(api.getState()).session) {
+      api.dispatch(logout());
+    }
+    return result;
+  },
+  endpoints: (build) => ({
+    getHealth: build.query<{ status: "ok" }, void>({ query: () => "health" }),
+  }),
+});
+
+export const { useGetHealthQuery } = baseApi;
