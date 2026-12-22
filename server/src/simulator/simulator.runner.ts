@@ -3,7 +3,8 @@ import { pathToFileURL } from "node:url";
 import { env } from "../config/env.js";
 import { connectDatabase, disconnectDatabase, prisma } from "../config/prisma.js";
 import { acquireSimulatorOwnership } from "./advisoryLock.js";
-import { simulateNextDelivery } from "./delivery.service.js";
+import { closePublisher } from "../realtime/publisher.js";
+import { simulateAndPublishDelivery } from "./delivery.service.js";
 import { ensureActiveMatchRun } from "./matchLifecycle.service.js";
 import { createSimulatorScheduler } from "./scheduler.js";
 import type { SimulatorScheduler } from "./scheduler.js";
@@ -113,7 +114,7 @@ async function runSimulatorTick(
     console.log(`[MATCH_START] run=${matchRun.runNumber}`);
   }
 
-  const result = await simulateNextDelivery(matchId);
+  const result = await simulateAndPublishDelivery(matchId);
 
   console.log(
     `[BALL] seq=${result.seq} innings=${result.innings} score=${result.scoreboard.totalRuns}/${result.scoreboard.wickets} overs=${result.scoreboard.overs} outcome=${formatOutcome(result)}`,
@@ -183,7 +184,7 @@ export async function startSimulator(
           await ownership.release();
         } finally {
           try {
-            await disconnectDatabase();
+            await Promise.all([closePublisher(), disconnectDatabase()]);
           } finally {
             clearTimeout(forceExitTimer);
           }

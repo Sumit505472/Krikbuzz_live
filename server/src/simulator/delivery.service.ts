@@ -15,6 +15,8 @@ import { selectNextBowler } from "../cricket/bowler.js";
 import { generateDelivery } from "../cricket/generator.js";
 import type { CricketState } from "../cricket/types.js";
 import { prisma } from "../config/prisma.js";
+import { publishCommittedDelivery } from "../realtime/publisher.js";
+import { deliverySelect, serializeDelivery } from "../services/delivery.serializer.js";
 import { AppError } from "../utils/AppError.js";
 import {
   mapPersistedStateToCricketState,
@@ -433,7 +435,8 @@ export async function simulateNextDelivery(
         select: { currentSeq: true },
       });
 
-      await transaction.ball.create({
+      const ball = await transaction.ball.create({
+        select: deliverySelect,
         data: {
           matchId: match.id,
           overId: over.id,
@@ -575,6 +578,7 @@ export async function simulateNextDelivery(
       }
 
       const result: SimulatedDeliveryResult = {
+        event: serializeDelivery(ball),
         type: "ball",
         matchId: match.id,
         matchRunId: matchRun.id,
@@ -617,4 +621,13 @@ export async function simulateNextDelivery(
     },
     { maxWait: 5_000, timeout: 10_000 },
   );
+}
+
+export async function simulateAndPublishDelivery(
+  matchId: string,
+): Promise<SimulatedDeliveryResult> {
+  const result = await simulateNextDelivery(matchId);
+  // Prisma resolves $transaction only after the commit succeeds.
+  await publishCommittedDelivery(result.event);
+  return result;
 }

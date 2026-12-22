@@ -50,15 +50,12 @@ export async function checkRedisConnection(): Promise<void> {
   }
 }
 
-export async function disconnectRedis(): Promise<void> {
-  if (redisClient.status === "end") {
-    return;
+export async function disconnectRedis(client: Redis = redisClient): Promise<void> {
+  try {
+    if (client.status === "ready") {
+      await client.quit();
+    }
+  } finally {
+    client.disconnect();
   }
-
-  if (redisClient.status === "ready") {
-    await redisClient.quit();
-    return;
-  }
-
-  redisClient.disconnect();
 }

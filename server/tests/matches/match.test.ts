@@ -9,6 +9,7 @@ import {
   UserRole,
 } from "../../src/generated/prisma/enums.js";
 import app from "../../src/app.js";
+import { closePublisher } from "../../src/realtime/publisher.js";
 import { prisma } from "../../src/config/prisma.js";
 import type { DeliveryOutcome } from "../../src/cricket/types.js";
 import { simulateNextDelivery } from "../../src/simulator/delivery.service.js";
@@ -170,7 +171,7 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  await prisma.$disconnect();
+  await Promise.all([closePublisher(), prisma.$disconnect()]);
 });
 
 describe("match REST API", () => {

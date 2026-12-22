@@ -15,5 +15,6 @@ if (!testDatabaseName.endsWith("_test")) {
 
 process.env.DATABASE_URL = testDatabaseUrl;
 process.env.NODE_ENV = "test";
+process.env.REDIS_CHANNEL_PREFIX = `krikbuzz-test-${randomBytes(12).toString("hex")}`;
 process.env.JWT_SECRET ??= randomBytes(64).toString("hex");
 process.env.REDIS_URL ??= "redis://localhost:6379";

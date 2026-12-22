@@ -3,13 +3,16 @@ import app from "./app.js";
 import { connectDatabase, disconnectDatabase } from "./config/prisma.js";
 import { env } from "./config/env.js";
 import { connectRedis, disconnectRedis } from "./config/redis.js";
+import { closePublisher } from "./realtime/publisher.js";
 import { withTimeout } from "./utils/withTimeout.js";
+import { attachWebSocketHub, type WebSocketHub } from "./websocket/hub.js";
 
 const server = createServer(app);
 const SHUTDOWN_TIMEOUT_MS = 15_000;
 
 let isShuttingDown = false;
 let startupPromise: Promise<void> | undefined;
+let hub: WebSocketHub | undefined;
 
 const getErrorName = (error: unknown): string =>
   error instanceof Error ? error.name : "UnknownError";
@@ -46,7 +49,8 @@ async function startServer(): Promise<void> {
     return;
   }
 
-  await listen();
+  hub = await attachWebSocketHub(server);
+  if (!isShuttingDown) await listen();
 }
 
 const closeHttpServer = (): Promise<void> =>
@@ -78,11 +82,14 @@ async function shutdown(signal: string): Promise<void> {
   try {
     await startupPromise?.catch(() => undefined);
 
-    if (server.listening) {
-      try {
-        await closeHttpServer();
-      } catch (error) {
-        console.error(`HTTP server shutdown failed (${getErrorName(error)})`);
+    // HTTP close can wait for upgraded sockets. Start both drains together.
+    const shutdowns = await Promise.allSettled([
+      hub?.close(),
+      server.listening ? closeHttpServer() : undefined,
+    ]);
+    for (const result of shutdowns) {
+      if (result.status === "rejected") {
+        console.error(`Server shutdown failed (${getErrorName(result.reason)})`);
         process.exitCode = 1;
       }
     }
@@ -95,7 +102,7 @@ async function shutdown(signal: string): Promise<void> {
     }
 
     try {
-      await disconnectRedis();
+      await Promise.all([closePublisher(), disconnectRedis()]);
     } catch (error) {
       console.error(`Redis shutdown failed (${getErrorName(error)})`);
       process.exitCode = 1;

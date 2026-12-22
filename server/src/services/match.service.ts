@@ -9,7 +9,7 @@ import {
 import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import { ensureActiveMatchRun } from "../simulator/matchLifecycle.service.js";
-import { simulateNextDelivery } from "../simulator/delivery.service.js";
+import { simulateAndPublishDelivery } from "../simulator/delivery.service.js";
 import {
   deliverySelect,
   type DeliveryRecord,
@@ -89,10 +89,6 @@ const currentOverSelect = {
   startedAt: true,
   completedAt: true,
 } satisfies Prisma.OverSelect;
-
-function stateConflict(message: string): AppError {
-  return new AppError(message, 409);
-}
 
 function formatMatchStatus(status: string): string {
   return status.toLowerCase();
@@ -358,17 +354,6 @@ export async function getDeliveryReplay(matchId: string, since: number) {
 
 export async function simulateMatchDelivery(matchId: string) {
   await ensureActiveMatchRun(matchId);
-  const result = await simulateNextDelivery(matchId);
-  const ball = await prisma.ball.findUnique({
-    where: {
-      matchId_seq: { matchId, seq: result.seq },
-    },
-    select: deliverySelect,
-  });
-
-  if (!ball) {
-    throw stateConflict("Committed delivery could not be loaded");
-  }
-
-  return serializeDelivery(ball);
+  const result = await simulateAndPublishDelivery(matchId);
+  return result.event;
 }

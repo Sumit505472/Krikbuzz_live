@@ -184,7 +184,77 @@ npm run start:simulator
 On restart, the simulator resumes the active persisted innings and sequence.
 When a run completes, the next run is initialized transactionally on the next
 scheduled tick, preserving prior runs and balls. Stop with Ctrl+C; shutdown
-waits for the active delivery, then releases the advisory lock.
+waits for the active delivery, then releases the advisory lock and closes
+the publisher and database connections.
+
+## Watch a live match
+
+Start PostgreSQL, Redis, the seeded API and the standalone simulator as
+described above. From a third terminal in `server`, run this native WebSocket
+client. Press Ctrl+C to stop watching.
+
+```powershell
+node --input-type=module -e "import WebSocket from 'ws'; const ws = new WebSocket('ws://localhost:5000/ws?matchId=demo&since=0'); ws.on('message', data => console.log(data.toString())); ws.on('error', console.error)"
+```
+
+The public endpoint shares Express's HTTP port. An upgrade to `/ws` checks
+the match in PostgreSQL before switching protocols with HTTP 101. No bearer
+token is required. Supply one `matchId` using letters, digits, underscores,
+periods or hyphens. The optional `since` is a non-negative safe integer and
+defaults to zero. Malformed, unknown or duplicate parameters return HTTP
+400. Unknown matches and unsupported paths return 404. The inbound message
+limit is 8 KiB.
+
+**Step 8 is live only.** The hub stores `since` on the connection. It sends
+new deliveries as individual JSON objects with the same shape as each item
+in the REST `balls` array, including `type` set to `ball`, `matchId`,
+`matchRunId`, `seq`, players, runs, extras, dismissal, `score` and `timestamp`.
+The timestamp comes from the persisted ball.
+
+### How a delivery reaches fans
+
+1. Both the standalone simulator and the admin endpoint call
+   `simulateAndPublishDelivery`. The transaction selects the inserted ball
+   and uses the shared REST serializer. Only a successful commit reaches
+   the publisher. There is no Redis I/O inside the transaction.
+2. The producer publishes once on `krikbuzz:match:<id>`. Each API process
+   waits for its own Redis `PSUBSCRIBE krikbuzz:match:*` acknowledgement
+   before listening. Subscription, publication and ordinary Redis commands
+   use separate connections. The subscriber reconnects and subscribes again
+   after a disconnect. New upgrades receive HTTP 503 while it recovers.
+3. The subscriber checks the JSON, ball schema and channel match. It is the
+   only path into the local fan-out. A room is a set of open sockets for
+   one match. The hub encodes the event once per room and never queries
+   PostgreSQL while broadcasting. Each connection tracks the last sequence
+   sent to suppress duplicate or older live messages.
+
+| Server variable | Default | Purpose |
+| --- | --- | --- |
+| `REDIS_CHANNEL_PREFIX` | `krikbuzz` | Use the same prefix on every API and simulator in one environment. |
+| `WS_HEARTBEAT_INTERVAL_MS` | `30000` | Ping clients and terminate any still missing the previous pong. |
+| `WS_MAX_BUFFERED_BYTES` | `262144` | Terminate a socket at or above this queued byte count before sending another ball. |
+
+On shutdown, the API stops upgrades and heartbeats, sends close code 1001,
+and terminates remaining sockets after two seconds. It unsubscribes and
+closes dedicated Redis connections as well as the existing HTTP, database
+and Redis resources.
+
+### Delivery gaps and recovery
+
+PostgreSQL is authoritative. A process can crash after commit and before
+publication. A publisher connection attempt and the publish command each
+have a 750 ms wait limit. A failure logs the sequence and leaves the
+committed result intact. No transaction or publish is retried. A timeout can
+also occur after Redis accepted the message.
+
+Redis Pub/Sub has no history or per-fan acknowledgement. Disconnected
+subscribers can miss balls, and independent publishers can reach Redis in a
+different order from their database commits. After a gap or a slow-client
+disconnect, the existing REST endpoint
+`GET /api/matches/:id/balls?since=<last-contiguous-seq>` can retrieve
+committed history. Step 9 will use that same cursor on reconnect to recover
+missed balls before resuming live delivery. WebSocket replay and automatic
+gap repair are pending.
 
 ## Match REST API
 
@@ -253,6 +323,26 @@ npm run typecheck
 npm run build
 ```
 
+For realtime integration tests and the bounded local fan-out check, start
+Redis and migrate the isolated test database as described below. From
+`server`, run
+
+```powershell
+npm test -- tests/websocket/hub.test.ts tests/realtime/pubsub.test.ts
+npm run smoke:fanout
+```
+
+Each run uses a random Redis channel prefix and isolated match records.
+The smoke script opens a loopback HTTP server on an ephemeral port, waits
+for subscription and 50 native `ws` clients, then commits and publishes ten
+deliveries. It tracks each client's sequences independently. Latency uses
+the same monotonic clock immediately before publication and on receipt,
+excluding transaction time. The report includes missing, duplicate and
+out-of-order counts, mean, P95, P99 and maximum latency. Any delivery
+anomaly or maximum latency of at least 1,000 ms fails the check. Cleanup
+closes clients and dependencies and deletes only the generated fixture.
+The process has a 60-second deadline.
+
 Backend integration tests use `TEST_DATABASE_URL`, which must point to an
 isolated database whose name ends in `_test`. Create it once in the Docker PostgreSQL
 container if it does not exist, then apply migrations to that database without
@@ -303,6 +393,9 @@ from PostgreSQL, generates and scores exactly one ball, then saves the ball,
 scoreboard state, and match-wide sequence number in one Prisma transaction.
 The match row is locked before the active over row so concurrent requests for
 the same match cannot allocate duplicate sequences or overwrite scores.
+The Prisma PostgreSQL adapter enables `pg` pipelining because Prisma can
+issue several related reads on a single transaction connection at once.
+This avoids the deprecated implicit query queue in `pg` 8.23.
 
 An over ending because an innings ended early is stored as `COMPLETED` with its
 actual run and legal-ball totals; `legalBalls < 6` distinguishes this terminal

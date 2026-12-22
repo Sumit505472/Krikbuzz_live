@@ -1,5 +1,6 @@
 import type { DeliveryOutcome } from "../cricket/types.js";
 import type { RandomSource } from "../cricket/generator.js";
+import type { SerializedDelivery } from "../services/delivery.serializer.js";
 
 export interface SimulateNextDeliveryOptions {
   /** Internal deterministic test seam; do not expose this as HTTP input. */
@@ -32,6 +33,7 @@ export interface DeliveryScoreboard {
 }
 
 export interface SimulatedDeliveryResult {
+  event: SerializedDelivery;
   type: "ball";
   matchId: string;
   matchRunId: string;

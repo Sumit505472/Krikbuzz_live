@@ -11,6 +11,7 @@
     "start:simulator": "node dist/simulator/simulator.runner.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "smoke:fanout": "tsx tests/realtime/fanout.smoke.ts",
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
     "db:migrate": "prisma migrate dev",
@@ -29,6 +30,7 @@
     "ioredis": "^6.2.0",
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.23.1",
+    "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -39,6 +41,7 @@
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@types/supertest": "^7.2.1",
+    "@types/ws": "^8.18.2",
     "prisma": "^7.10.1",
     "supertest": "^7.3.2",
     "tsx": "^4.23.16",
