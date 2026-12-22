@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { WebSocket, type ClientOptions } from "ws";
+import type { SerializedDelivery } from "../../src/services/delivery.serializer.js";
 import app from "../../src/app.js";
 import { attachWebSocketHub } from "../../src/websocket/hub.js";
 import type { HubOptions } from "../../src/websocket/types.js";
@@ -17,8 +18,9 @@ export async function startTestHub(options?: HubOptions) {
   return {
     server,
     hub,
-    async connect(path: string, options?: ClientOptions) {
+    async connect(path: string, options?: ClientOptions, onBall?: (ball: SerializedDelivery) => void) {
       const socket = new WebSocket(url + path, { handshakeTimeout: 5_000, ...options });
+      if (onBall) socket.on("message", (data) => onBall(JSON.parse(data.toString())));
       await once(socket, "open");
       return socket;
     },
@@ -32,6 +34,19 @@ export async function startTestHub(options?: HubOptions) {
 }
 
 export type TestHub = Awaited<ReturnType<typeof startTestHub>>;
+
+export async function watchMatch(api: TestHub, matchId: string, since?: number) {
+  const balls: SerializedDelivery[] = [];
+  const path = `/ws?matchId=${matchId}` + (since === undefined ? "" : `&since=${since}`);
+  const socket = await api.connect(path, undefined, (ball) => balls.push(ball));
+  return { socket, balls, sequences: () => balls.map((ball) => ball.seq) };
+}
+
+export function barrier() {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  return { wait, release };
+}
 
 export async function nextEvent(socket: WebSocket): Promise<unknown> {
   const [data] = await once(socket, "message", { signal: AbortSignal.timeout(4_000) });

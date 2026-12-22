@@ -20,7 +20,10 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  api = await startTestHub({ heartbeatIntervalMs: 200, maxBufferedBytes: 1024, shutdownTimeoutMs: 150 });
+  api = await startTestHub({
+    heartbeatIntervalMs: 200, maxBufferedBytes: 1024, shutdownTimeoutMs: 150,
+    backpressureTimeoutMs: 100, reconcileIntervalMs: 60_000,
+  });
 });
 
 afterEach(async () => {
@@ -34,15 +37,15 @@ afterAll(async () => {
 });
 
 describe("native /ws upgrade", () => {
-  it("serves HTTP and stores the public live cursor without replaying history", async () => {
+  it("serves HTTP and tracks the default and explicit cursor through replay", async () => {
     await request(api.server).get("/api/health").expect(200, { status: "ok" });
     await api.connect(`/ws?matchId=${match.matchId}`);
-    await api.connect(`/ws?matchId=${match.matchId}&since=9007199254740991`);
+    await api.connect(`/ws?matchId=${match.matchId}&since=${event.seq}`);
     const metadata = Array.from(api.hub.clients, (client) => api.hub.rooms.getMetadata(client));
-    expect(metadata).toEqual([
-      { matchId: match.matchId, since: 0, lastSentSeq: 0 },
-      { matchId: match.matchId, since: Number.MAX_SAFE_INTEGER, lastSentSeq: 0 },
-    ]);
+    await vi.waitFor(() => expect(metadata).toMatchObject([
+      { matchId: match.matchId, since: 0, lastSentSeq: event.seq, mode: "LIVE" },
+      { matchId: match.matchId, since: event.seq, lastSentSeq: event.seq, mode: "LIVE" },
+    ]));
   });
 
   it.each([
@@ -79,14 +82,15 @@ describe("native /ws upgrade", () => {
 
 describe("local match rooms", () => {
   it("isolates matches, fans out once, and deletes rooms after disconnection", async () => {
-    const a = await api.connect(`/ws?matchId=${match.matchId}&since=0`);
-    const b = await api.connect(`/ws?matchId=${match.matchId}`);
+    const a = await api.connect(`/ws?matchId=${match.matchId}&since=${event.seq}`);
+    const b = await api.connect(`/ws?matchId=${match.matchId}&since=${event.seq}`);
     const c = await api.connect(`/ws?matchId=${other.matchId}`);
     const rooms = api.hub.rooms;
     expect(rooms.roomCount).toBe(2);
     expect(rooms.getConnectionCount(match.matchId)).toBe(2);
 
     const received = Promise.all([nextEvent(a), nextEvent(b), nextEvent(c)]);
+    event = (await simulateNextDelivery(match.matchId)).event;
     const otherEvent = (await simulateNextDelivery(other.matchId)).event;
     rooms.broadcastToMatch(event);
     rooms.broadcastToMatch(otherEvent);
@@ -101,7 +105,7 @@ describe("local match rooms", () => {
   });
 
   it("isolates a buffered connection and a throwing send from healthy fans", async () => {
-    const path = `/ws?matchId=${match.matchId}`;
+    const path = `/ws?matchId=${match.matchId}&since=${event.seq}`;
     const slow = await api.connect(path);
     const failed = await api.connect(path);
     const healthy = await api.connect(path);
@@ -111,6 +115,7 @@ describe("local match rooms", () => {
     vi.spyOn(failedSocket, "send").mockImplementation(() => { throw new Error("write failed"); });
     const closed = Promise.all([once(slow, "close"), once(failed, "close")]);
     const message = nextEvent(healthy);
+    event = (await simulateNextDelivery(match.matchId)).event;
     api.hub.rooms.broadcastToMatch(event);
     expect(await message).toEqual(event);
     await closed;
@@ -118,18 +123,19 @@ describe("local match rooms", () => {
   });
 
   it("removes a missing pong while a responsive fan stays connected", async () => {
-    const path = `/ws?matchId=${match.matchId}`;
+    const path = `/ws?matchId=${match.matchId}&since=${event.seq}`;
     const alive = await api.connect(path);
     const dead = await api.connect(path, { autoPong: false });
     await once(dead, "close", { signal: AbortSignal.timeout(2500) });
     await vi.waitFor(() => expect(api.hub.rooms.getConnectionCount(match.matchId)).toBe(1));
     const message = nextEvent(alive);
+    event = (await simulateNextDelivery(match.matchId)).event;
     api.hub.rooms.broadcastToMatch(event);
     expect(await message).toEqual(event);
   });
 
   it("drains cleanly, forces stalled sockets closed and detaches the upgrade listener", async () => {
-    const path = `/ws?matchId=${match.matchId}`;
+    const path = `/ws?matchId=${match.matchId}&since=${event.seq}`;
     const normal = await api.connect(path);
     const stalled = await api.connect(path);
     stalled.pause();

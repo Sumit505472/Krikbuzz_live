@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "smoke:fanout": "tsx tests/realtime/fanout.smoke.ts",
+    "smoke:reconnect": "tsx tests/realtime/reconnect.smoke.ts",
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
     "db:migrate": "prisma migrate dev",

@@ -205,8 +205,16 @@ defaults to zero. Malformed, unknown or duplicate parameters return HTTP
 400. Unknown matches and unsupported paths return 404. The inbound message
 limit is 8 KiB.
 
-**Step 8 is live only.** The hub stores `since` on the connection. It sends
-new deliveries as individual JSON objects with the same shape as each item
+Use the last **contiguous sequence processed by the client** as `since`.
+For example, `/ws?matchId=demo&since=102` starts at 103. A cursor equal to
+the current sequence waits for the next ball. A cursor ahead of the match
+closes the upgraded connection with code 1008 and a reason asking the
+client to reconnect with `since=0`. Clear the incorrect local cursor first.
+Server-side `lastSentSeq` only tracks successful WebSocket enqueueing.
+The client owns its progress and can safely request a ball again.
+
+The hub sends historical and new deliveries as individual JSON objects with
+the same shape as each item
 in the REST `balls` array, including `type` set to `ball`, `matchId`,
 `matchRunId`, `seq`, players, runs, extras, dismissal, `score` and `timestamp`.
 The timestamp comes from the persisted ball.
@@ -222,19 +230,48 @@ The timestamp comes from the persisted ball.
    before listening. Subscription, publication and ordinary Redis commands
    use separate connections. The subscriber reconnects and subscribes again
    after a disconnect. New upgrades receive HTTP 503 while it recovers.
-3. The subscriber checks the JSON, ball schema and channel match. It is the
-   only path into the local fan-out. A room is a set of open sockets for
-   one match. The hub encodes the event once per room and never queries
-   PostgreSQL while broadcasting. Each connection tracks the last sequence
-   sent to suppress duplicate or older live messages.
+3. The subscriber validates JSON, the ball schema and the channel match. It
+   encodes one frame per room. Contiguous live events go straight to open
+   sockets without a database read. Each socket has one ordered sender.
+
+### Ordered replay and live handoff
+
+1. The socket joins its room in `REPLAYING` mode before reading the committed
+   `Match.currentSeq`. That value fixes the replay high-water mark. Redis
+   events arriving during the read or replay enter a bounded map keyed by
+   sequence number.
+2. PostgreSQL returns ascending pages with `seq > lastSentSeq` and
+   `seq <= highWaterMark`, using the unique `(matchId, seq)` index. The
+   sequence spans match runs. Each page uses the REST serializer and its own
+   bounded read. No database transaction stays open while a socket drains.
+3. Each successful enqueue removes any matching buffered copy. The sender
+   ignores old sequences and checks the next contiguous key before sending.
+   For example, receiving 103 after 100 buffers 103 and fetches 101 and 102
+   before sending 103. Additional arrivals extend the same recovery task.
+4. Checking that all work is drained and entering `LIVE` happen in one
+   synchronous turn. Any new gap returns the connection to `REPLAYING`.
+   Closing the socket cancels waits, clears its pending map and removes it
+   from the room. An already issued shared database read can finish for
+   other sockets.
 
 | Server variable | Default | Purpose |
 | --- | --- | --- |
 | `REDIS_CHANNEL_PREFIX` | `krikbuzz` | Use the same prefix on every API and simulator in one environment. |
 | `WS_HEARTBEAT_INTERVAL_MS` | `30000` | Ping clients and terminate any still missing the previous pong. |
-| `WS_MAX_BUFFERED_BYTES` | `262144` | Terminate a socket at or above this queued byte count before sending another ball. |
+| `WS_MAX_BUFFERED_BYTES` | `262144` | Pause sends while this many bytes are queued on the socket. |
+| `WS_BACKPRESSURE_TIMEOUT_MS` | `2000` | Maximum continuous wait for the socket queue to drain. |
+| `WS_REPLAY_BATCH_SIZE` | `100` | Maximum balls per page and buffered flush chunk, up to 1,000. |
+| `WS_MAX_PENDING_EVENTS` | `256` | Maximum unique live frames queued per connection. |
+| `WS_MAX_PENDING_BYTES` | `524288` | Maximum encoded bytes in that pending map. |
+| `WS_RECONCILE_INTERVAL_MS` | `500` | Periodic comparison of all active rooms against PostgreSQL. |
 
-On shutdown, the API stops upgrades and heartbeats, sends close code 1001,
+Replay yields between pages. A full pending map, sustained backpressure,
+write failure or unavailable history triggers retryable close code 1013.
+Reconnect with backoff using the last processed sequence. If the transport
+cannot finish the close handshake within a second, the server terminates it
+and the client may observe an abnormal disconnect.
+
+On shutdown, the API stops upgrades, reconciliation and heartbeats, sends close code 1001,
 and terminates remaining sockets after two seconds. It unsubscribes and
 closes dedicated Redis connections as well as the existing HTTP, database
 and Redis resources.
@@ -249,12 +286,35 @@ also occur after Redis accepted the message.
 
 Redis Pub/Sub has no history or per-fan acknowledgement. Disconnected
 subscribers can miss balls, and independent publishers can reach Redis in a
-different order from their database commits. After a gap or a slow-client
-disconnect, the existing REST endpoint
-`GET /api/matches/:id/balls?since=<last-contiguous-seq>` can retrieve
-committed history. Step 9 will use that same cursor on reconnect to recover
-missed balls before resuming live delivery. WebSocket replay and automatic
-gap repair are pending.
+different order from their database commits. Each API instance checks all
+active match IDs in one `SELECT id, currentSeq` via Prisma per interval.
+At the default interval this costs about two checks per second per instance
+while rooms are active, with zero checks when all rooms are empty.
+The scan compares each local cursor with its match's committed sequence and
+repairs lag even if the missing delivery was the last one. A successful
+Redis resubscription requests an immediate check. Scans never overlap.
+Concurrent readers of the same match and page share the in-flight query
+and encoded frames. The hub retains no history cache after the read.
+
+Recovery depends on intact PostgreSQL history. A gap in persisted records
+closes the connection before any later delivery can be sent. Database
+outages, long backlogs and slow clients can exceed the one-second target.
+If a client reconnects from an older cursor it can see previously processed
+balls again. Deduplicate by match ID and sequence in that case.
+
+### Manually test reconnect
+
+Keep the simulator running. In the watcher above, note the last printed
+`seq` and stop the watcher with Ctrl+C. Let several more balls commit. From
+`server`, run the following and enter the last processed sequence. The first
+line should be that sequence plus one. Check the catch-up against the REST
+history and leave the watcher open to see new deliveries.
+
+```powershell
+$since = Read-Host "Last processed sequence"
+(Invoke-RestMethod "http://localhost:5000/api/matches/demo/balls?since=$since").balls.seq
+node --input-type=module -e "import WebSocket from 'ws'; const ws = new WebSocket('ws://localhost:5000/ws?matchId=demo&since=$since'); ws.on('message', data => console.log(JSON.parse(data.toString()).seq)); ws.on('close', (code, reason) => console.log(code, reason.toString())); ws.on('error', console.error)"
+```
 
 ## Match REST API
 
@@ -328,12 +388,13 @@ Redis and migrate the isolated test database as described below. From
 `server`, run
 
 ```powershell
-npm test -- tests/websocket/hub.test.ts tests/realtime/pubsub.test.ts
+npm test -- tests/websocket tests/realtime
 npm run smoke:fanout
+npm run smoke:reconnect
 ```
 
 Each run uses a random Redis channel prefix and isolated match records.
-The smoke script opens a loopback HTTP server on an ephemeral port, waits
+The fan-out script opens a loopback HTTP server on an ephemeral port, waits
 for subscription and 50 native `ws` clients, then commits and publishes ten
 deliveries. It tracks each client's sequences independently. Latency uses
 the same monotonic clock immediately before publication and on receipt,
@@ -342,6 +403,17 @@ out-of-order counts, mean, P95, P99 and maximum latency. Any delivery
 anomaly or maximum latency of at least 1,000 ms fails the check. Cleanup
 closes clients and dependencies and deletes only the generated fixture.
 The process has a 60-second deadline.
+
+The reconnect check uses 50 clients and 30 deliveries. It disconnects 20
+fans after ball 10 and rejoins them after ball 20. It holds the first
+historical page until ball 21 has reached the continuous watchers and is
+buffered during replay. The report shows this controlled overlap separately.
+Replay time runs from the reopened socket to receipt of ball 20, including
+the hold. Live latency excludes the 200 historical observations. The check
+expects 1,500 unique observations, including 900 for the 30 continuous fans.
+It also samples three active-room checks with 50 connected sockets.
+Query time includes the local Prisma round trip and excludes fan-out and
+any extra page reads needed for repair.
 
 Backend integration tests use `TEST_DATABASE_URL`, which must point to an
 isolated database whose name ends in `_test`. Create it once in the Docker PostgreSQL

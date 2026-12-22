@@ -38,6 +38,7 @@ const ballSchema = z.strictObject({
 
 export async function subscribeToDeliveries(
   onDelivery: (event: SerializedDelivery) => void,
+  onResubscribed?: () => void,
 ) {
   const client = createRedisClient({
     retryStrategy: reconnectDelay,
@@ -82,7 +83,9 @@ export async function subscribeToDeliveries(
   client.on("close", () => { subscribed = false; });
   client.on("ready", () => {
     if (closing) return;
-    void subscribe().catch(() => {
+    void subscribe().then(() => {
+      if (!closing) onResubscribed?.();
+    }).catch(() => {
       console.error("[REALTIME] Redis resubscription failed");
       if (!closing) client.disconnect(true);
     });

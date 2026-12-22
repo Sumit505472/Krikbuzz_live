@@ -3,6 +3,7 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
 import { env } from "../config/env.js";
 import { prisma } from "../config/prisma.js";
+import { createReconciliation } from "../realtime/reconciliation.js";
 import { subscribeToDeliveries } from "../realtime/subscriber.js";
 import { withTimeout } from "../utils/withTimeout.js";
 import { matchIdParamsSchema, replayQuerySchema } from "../validators/match.validator.js";
@@ -37,8 +38,15 @@ function rejectUpgrade(socket: Duplex, status: number): void {
 }
 
 export async function attachWebSocketHub(server: Server, options: HubOptions = {}) {
-  const rooms = new MatchRooms(options.maxBufferedBytes ?? env.WS_MAX_BUFFERED_BYTES);
-  const subscriber = await subscribeToDeliveries((event) => rooms.broadcastToMatch(event));
+  const rooms = new MatchRooms(options);
+  const reconciliation = createReconciliation(
+    rooms, options.reconcileIntervalMs ?? env.WS_RECONCILE_INTERVAL_MS,
+  );
+  const subscriber = await subscribeToDeliveries(
+    (event) => rooms.broadcastToMatch(event),
+    reconciliation.onResubscribed,
+  );
+  reconciliation.start();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 });
   const stopHeartbeat = startHeartbeat(
     wss.clients, options.heartbeatIntervalMs ?? env.WS_HEARTBEAT_INTERVAL_MS,
@@ -91,6 +99,7 @@ export async function attachWebSocketHub(server: Server, options: HubOptions = {
     closing = true;
     server.off("upgrade", handleUpgrade);
     stopHeartbeat();
+    reconciliation.stop();
     for (const socket of pending) socket.destroy();
 
     const closed = new Promise<void>((resolve) => wss.close(() => resolve()));
@@ -98,7 +107,10 @@ export async function attachWebSocketHub(server: Server, options: HubOptions = {
       for (const client of wss.clients) client.terminate();
     }, options.shutdownTimeoutMs ?? 2_000);
 
-    for (const client of wss.clients) client.close(1001, "Server shutting down");
+    for (const client of wss.clients) {
+      rooms.leaveRoom(client);
+      client.close(1001, "Server shutting down");
+    }
     await closed;
     clearTimeout(timer);
     await subscriber.close();
@@ -107,6 +119,7 @@ export async function attachWebSocketHub(server: Server, options: HubOptions = {
   let closePromise: Promise<void> | undefined;
   return {
     rooms,
+    reconciliationStats: reconciliation.stats,
     clients: wss.clients,
     close: () => (closePromise ??= shutdown()),
   };

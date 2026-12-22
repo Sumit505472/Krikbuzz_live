@@ -14,6 +14,11 @@ const envSchema = z.object({
   REDIS_CHANNEL_PREFIX: z.string().regex(/^[\w:-]+$/).default("krikbuzz"),
   WS_HEARTBEAT_INTERVAL_MS: z.coerce.number().int().positive().max(2_147_483_647).default(30_000),
   WS_MAX_BUFFERED_BYTES: z.coerce.number().int().positive().default(262_144),
+  WS_REPLAY_BATCH_SIZE: z.coerce.number().int().min(1).max(1_000).default(100),
+  WS_MAX_PENDING_EVENTS: z.coerce.number().int().positive().default(256),
+  WS_MAX_PENDING_BYTES: z.coerce.number().int().positive().default(524_288),
+  WS_BACKPRESSURE_TIMEOUT_MS: z.coerce.number().int().positive().default(2_000),
+  WS_RECONCILE_INTERVAL_MS: z.coerce.number().int().positive().max(2_147_483_647).default(500),
   JWT_SECRET: z.string().min(32),
   JWT_EXPIRES_IN_SECONDS: z.coerce.number().int().positive().default(86_400),
 });

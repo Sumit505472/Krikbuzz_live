@@ -19,7 +19,7 @@ let api: TestHub;
 let match: SimulatorFixture;
 
 beforeAll(async () => {
-  api = await startTestHub();
+  api = await startTestHub({ reconcileIntervalMs: 60_000 });
   await connectPublisher();
 });
 
@@ -100,9 +100,11 @@ describe("committed match Pub/Sub", () => {
   it("discards invalid JSON, incomplete scores, unsafe sequences and channel mismatches", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const broadcast = vi.spyOn(api.hub.rooms, "broadcastToMatch");
-    const { event } = await simulateNextDelivery(match.matchId);
     const channel = matchChannel(match.matchId);
     const socket = await api.connect(`/ws?matchId=${match.matchId}`);
+    const [serverSocket] = api.hub.clients;
+    await vi.waitFor(() => expect(api.hub.rooms.getMetadata(serverSocket)?.mode).toBe("LIVE"));
+    const { event } = await simulateNextDelivery(match.matchId);
     const received = nextEvent(socket);
     await publisher.publish(channel, "{");
     await publisher.publish(channel, JSON.stringify({ ...event, score: {} }));
