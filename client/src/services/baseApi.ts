@@ -1,5 +1,5 @@
 import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
-import { logout, type AuthState } from "../features/auth/authSlice";
+import { logout, requestAuthentication, type AuthState } from "../features/auth/authSlice";
 import { apiUrl } from "./config";
 
 const protectedEndpoints = new Set(["getMe", "simulate"]);
@@ -23,6 +23,7 @@ export const baseApi = createApi({
     if (result.error?.status === 401 && protectedEndpoints.has(api.endpoint) &&
         session === authState(api.getState()).session) {
       api.dispatch(logout());
+      api.dispatch(requestAuthentication("Your session expired. Sign in again to continue."));
     }
     return result;
   },

@@ -56,6 +56,7 @@ describe("authentication", () => {
     request.mockResolvedValueOnce(Response.json({ status: "error", message: "Unauthorized" }, { status: 401 }));
     await store.dispatch(matchApi.endpoints.simulate.initiate("demo"));
     expect(store.getState().auth.status).toBe("anonymous");
+    expect(store.getState().auth.authMessage).toContain("session expired");
     expect(store.getState().match.lastProcessedSeq).toBe(40);
   });
 

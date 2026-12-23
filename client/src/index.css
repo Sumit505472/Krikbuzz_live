@@ -40,7 +40,7 @@
 
 @layer components {
   .shell {
-    width: min(1280px, 100% - clamp(24px, 7vw, 112px));
+    width: min(1280px, calc(100% - clamp(24px, 7vw, 112px)));
     margin-inline: auto;
   }
   .match-layout {
@@ -114,6 +114,11 @@
     }
   }
   @media (max-width: 639px) {
+    body { overflow-x: clip; }
+    #root { width: 100%; min-width: 0; }
+    .shell { width: calc(100% - 24px); }
+    .match-layout { width: 100%; }
+    .match-layout > * { min-width: 0; max-width: 100%; }
     .stadium {
       background-image: linear-gradient(90deg, #111c30 0%, #111c30e0 34%, #111c3033 100%),
         linear-gradient(#111b30 35%, transparent 56%, #080d1833), url("/stadium.svg");

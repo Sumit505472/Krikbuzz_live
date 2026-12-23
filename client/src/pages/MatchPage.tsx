@@ -11,13 +11,14 @@ import { CurrentOver } from "../components/match/CurrentOver";
 import { LiveScoreboard } from "../components/match/LiveScoreboard";
 import { MatchInfo } from "../components/match/MatchInfo";
 import { MatchTabs, type Tab } from "../components/match/MatchTabs";
+import { Scorecard } from "../components/scorecard/Scorecard";
 import { selectMatch } from "../features/match/matchSelectors";
 import { useLiveScorecard } from "../features/match/useLiveScorecard";
 import { connectToMatch, disconnectFromMatch } from "../middleware/websocketMiddleware";
 
 export function MatchPage() {
   const dispatch = useAppDispatch();
-  const { match, matchRunId, initialization } = useAppSelector(selectMatch);
+  const { match, matchRunId, innings, striker, nonStriker, currentBowler, initialization } = useAppSelector(selectMatch);
   const status = useAppSelector((state) => state.connection.status);
   const [tab, setTab] = useState<Tab>("Live");
   const card = useLiveScorecard();
@@ -50,7 +51,10 @@ export function MatchPage() {
     >
       {!unavailable && (
         <div role="tabpanel" aria-label={tab} id="match-panel" tabIndex={0} className="min-w-0">
-          {tab === "Match Info" ? <MatchInfo card={card} /> : (
+          {tab === "Scorecard" ? <Scorecard key={`${match?.id}:${matchRunId}`} card={card.data}
+            activeInnings={innings} activeBatters={[striker?.id, nonStriker?.id].filter((id): id is string => !!id)}
+            activeBowlerId={currentBowler?.id ?? null} loading={card.loading}
+            failed={card.failed} onRetry={card.retry} /> : tab === "Match Info" ? <MatchInfo card={card} /> : (
             <CommentaryFeed key={`${tab}-${matchRunId}`} expanded={tab === "Commentary"} loading={!match} />
           )}
         </div>

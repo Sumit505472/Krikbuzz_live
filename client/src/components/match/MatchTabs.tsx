@@ -1,6 +1,6 @@
 import { useId, type KeyboardEvent } from "react";
 
-const tabs = ["Live", "Commentary", "Match Info"] as const;
+const tabs = ["Live", "Commentary", "Match Info", "Scorecard"] as const;
 export type Tab = typeof tabs[number];
 
 export function MatchTabs({ active, onChange }: { active: Tab; onChange: (tab: Tab) => void }) {

@@ -242,7 +242,7 @@ describe("connection and navigation", () => {
     store.dispatch(connectionChanged({ status: "ERROR", error: "Match not found." }));
     const view = render(<App />);
     expect(view.textContent).toContain("Match unavailable");
-    expect(view.querySelector("button")?.textContent).toBe("Retry");
+    expect(Array.from(view.querySelectorAll("button")).find((button) => button.textContent === "Retry")?.textContent).toBe("Retry");
     expect(view.querySelector("[aria-label='Loading score']")).toBeNull();
   });
 

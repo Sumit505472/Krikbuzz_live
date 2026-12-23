@@ -32,10 +32,10 @@ export function ConnectionIndicator() {
           <Clock3 size={15} aria-hidden="true" /><UpdatedTime />
         </span>
       )}
-      <span role="status" className={`inline-flex items-center gap-1.5 text-xs font-semibold sm:gap-2 sm:text-sm ${color}`}>
+      <span role="status" aria-label={label} title={label} className={`inline-flex items-center gap-1.5 text-xs font-semibold sm:gap-2 sm:text-sm ${color}`}>
         <Icon aria-hidden="true" size={18} strokeWidth={2.5}
           className={Icon === LoaderCircle ? "motion-safe:animate-spin" : ""} />
-        {label}
+        <span className="hidden sm:inline">{label}</span>
       </span>
     </div>
   );
