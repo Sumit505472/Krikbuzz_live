@@ -45,6 +45,8 @@ export async function attachWebSocketHub(server: Server, options: HubOptions = {
   const subscriber = await subscribeToDeliveries(
     (event) => rooms.broadcastToMatch(event),
     reconciliation.onResubscribed,
+    (event) => rooms.broadcastLeaderboard(event),
+    (event) => rooms.broadcastChat(event),
   );
   reconciliation.start();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 });

@@ -15,6 +15,9 @@ if (!testDatabaseName.endsWith("_test")) {
 
 process.env.DATABASE_URL = testDatabaseUrl;
 process.env.NODE_ENV = "test";
+// A local server key must never spend provider quota in the test process.
+delete process.env.GEMINI_API_KEY;
+delete process.env.GEMINI_MODEL;
 process.env.REDIS_CHANNEL_PREFIX = `krikbuzz-test-${randomBytes(12).toString("hex")}`;
 process.env.JWT_SECRET ??= randomBytes(64).toString("hex");
 process.env.REDIS_URL ??= "redis://localhost:6379";

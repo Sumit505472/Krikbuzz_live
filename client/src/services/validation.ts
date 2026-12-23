@@ -1,12 +1,22 @@
 import type { Ball, MatchInfo, MatchSnapshot, Player, Score } from "./contracts";
+import type { LeaderboardUpdate } from "./leaderboardApi";
 
 export const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 export const count = (n: unknown): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
-const positive = (n: unknown) => count(n) && n > 0;
-const rate = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n >= 0;
+const positive = (n: unknown): n is number => count(n) && n > 0;
+const rate = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
 const text = (value: unknown) => typeof value === "string" && value.length > 0;
+
+export function isLeaderboardUpdate(value: unknown, id: string): value is LeaderboardUpdate {
+  return record(value) && value.type === "leaderboard_update" && value.matchId === id &&
+    text(value.matchRunId) && positive(value.throughSeq) && Array.isArray(value.leaderboard) &&
+    value.leaderboard.length <= 20 && value.leaderboard.every((entry) =>
+      record(entry) && positive(entry.rank) && entry.rank <= 20 && text(entry.name) && text(entry.userId) &&
+      count(entry.totalPoints) && count(entry.correctPredictions) && count(entry.adjacentPredictions) &&
+      positive(entry.totalPredictions) && rate(entry.accuracy) && entry.accuracy <= 100);
+}
 const player = (value: unknown): value is Player => record(value) && text(value.id) && text(value.name);
 const team = (value: unknown) => record(value) && player(value) && text(value.abbreviation);
 const squadPlayer = (value: unknown) =>

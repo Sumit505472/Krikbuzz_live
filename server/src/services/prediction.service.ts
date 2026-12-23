@@ -9,6 +9,7 @@ import { prisma } from "../config/prisma.js";
 import { AppError } from "../utils/AppError.js";
 import {
   predictionBucketLabels,
+  runsToPredictionBucket,
   toPredictionBucketLabel,
   toPrismaPredictionBucket,
   type PredictionBucketLabel,
@@ -76,7 +77,10 @@ export interface UserPrediction {
   over: number;
   bucket: PredictionBucketLabel;
   points: number | null;
-  status: "pending" | "scored";
+  status: "pending" | "scored" | "void";
+  actualRuns: number | null;
+  actualBucket: PredictionBucketLabel | null;
+  scoredAt: Date | null;
   submittedAt: Date;
 }
 
@@ -391,6 +395,9 @@ export async function getMyPredictionHistory(
       over: {
         select: {
           overNumber: true,
+          totalRuns: true,
+          status: true,
+          legalBalls: true,
           innings: { select: { inningsNumber: true } },
         },
       },
@@ -403,7 +410,10 @@ export async function getMyPredictionHistory(
     over: row.over.overNumber,
     bucket: toPredictionBucketLabel(row.bucket),
     points: row.points,
-    status: row.scoredAt === null ? "pending" : "scored",
+    status: row.scoredAt === null ? "pending" : row.points === null ? "void" : "scored",
+    actualRuns: row.over.status === OverStatus.COMPLETED ? row.over.totalRuns : null,
+    actualBucket: row.over.legalBalls === 6 ? runsToPredictionBucket(row.over.totalRuns) : null,
+    scoredAt: row.scoredAt,
     submittedAt: row.createdAt,
   })).sort((left, right) => left.innings - right.innings || left.over - right.over);
 

@@ -41,7 +41,8 @@ export const errorMiddleware: ErrorRequestHandler = (
         ? "Invalid JSON request body"
         : "Request body too large"
       : isExpectedError &&
-          (env.NODE_ENV !== "production" || error.statusCode < 500)
+          (env.NODE_ENV !== "production" || error.statusCode < 500 ||
+            error.code === "MODERATION_UNAVAILABLE" || error.code === "CHAT_RATE_LIMIT_UNAVAILABLE")
         ? error.message
         : env.NODE_ENV === "production"
           ? "Internal server error"

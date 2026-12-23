@@ -5,6 +5,12 @@ import { RetryButton } from "../components/common/ErrorState";
 import { LoadingSkeleton } from "../components/common/LoadingSkeleton";
 import { CommentaryFeed } from "../components/commentary/CommentaryFeed";
 import { MatchLayout } from "../components/layout/MatchLayout";
+import { Leaderboard } from "../components/leaderboard/Leaderboard";
+import { PersonalRankCard } from "../components/leaderboard/PersonalRankCard";
+import { PredictionCard } from "../components/predictions/PredictionCard";
+import { PredictionHistory } from "../components/predictions/PredictionHistory";
+import { AuthRequiredAction } from "../components/auth/AuthRequiredAction";
+import { usePredictions } from "../features/predictions/usePredictions";
 import { BattingTable } from "../components/match/BattingTable";
 import { BowlingTable } from "../components/match/BowlingTable";
 import { CurrentOver } from "../components/match/CurrentOver";
@@ -22,6 +28,8 @@ export function MatchPage() {
   const status = useAppSelector((state) => state.connection.status);
   const [tab, setTab] = useState<Tab>("Live");
   const card = useLiveScorecard();
+  const predictions = usePredictions();
+  const run = `${match?.id}:${matchRunId}`;
 
   useEffect(() => {
     dispatch(connectToMatch("demo"));
@@ -33,12 +41,16 @@ export function MatchPage() {
     <MatchLayout
       scoreboard={match ? <LiveScoreboard first={card.first} /> : !unavailable && <LoadingSkeleton kind="score" />}
       tabs={!unavailable && <MatchTabs active={tab} onChange={setTab} />}
-      showMobileSidebar={tab === "Live"}
+      showMobileSidebar={tab === "Live" || tab === "Predictions"}
       sidebar={initialization === "cached" ? (
         <div className="panel sm:max-lg:col-span-2">
           <EmptyState>Reconnect to load player stats and the current over.</EmptyState>
         </div>
       ) : !unavailable && <>
+        {match && <div className={tab === "Predictions" ? "sm:max-lg:col-span-2" : "hidden lg:block"}>
+          <PredictionCard key={run} data={predictions} />
+        </div>}
+        <div className={tab === "Predictions" ? "hidden lg:contents" : "contents"}>
         <BattingTable card={card.current} loading={card.loading} />
         <BowlingTable card={card.current} loading={card.loading} />
         {card.failed && (
@@ -47,11 +59,30 @@ export function MatchPage() {
           </div>
         )}
         <CurrentOver />
+        </div>
+        {match && tab !== "Leaderboard" && <div className="hidden lg:block">
+          <Leaderboard data={predictions} onExpand={() => {
+            setTab("Leaderboard");
+            document.getElementById("match-panel")?.scrollIntoView?.({ block: "start" });
+          }} />
+        </div>}
       </>}
     >
       {!unavailable && (
         <div role="tabpanel" aria-label={tab} id="match-panel" tabIndex={0} className="min-w-0">
-          {tab === "Scorecard" ? <Scorecard key={`${match?.id}:${matchRunId}`} card={card.data}
+          {tab === "Leaderboard" || tab === "Predictions" ? (
+            <div className="space-y-4 sm:space-y-5">
+              <PersonalRankCard data={predictions} />
+              {tab === "Leaderboard" ? <Leaderboard key={run} data={predictions} /> :
+                predictions.user ? <PredictionHistory data={predictions} /> : (
+                  <section className="panel p-5">
+                    <h2 className="font-bold">My predictions</h2>
+                    <p className="mt-2 text-sm text-muted">Sign in to track your picks, points and rank for this match.</p>
+                    <AuthRequiredAction className="mt-3 min-h-11 text-sm font-bold text-green-300">Sign in</AuthRequiredAction>
+                  </section>
+                )}
+            </div>
+          ) : tab === "Scorecard" ? <Scorecard key={run} card={card.data}
             activeInnings={innings} activeBatters={[striker?.id, nonStriker?.id].filter((id): id is string => !!id)}
             activeBowlerId={currentBowler?.id ?? null} loading={card.loading}
             failed={card.failed} onRetry={card.retry} /> : tab === "Match Info" ? <MatchInfo card={card} /> : (

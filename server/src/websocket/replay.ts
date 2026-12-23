@@ -7,7 +7,7 @@ import type { BallFrame } from "./types.js";
 
 export function encodeBall(ball: SerializedDelivery): BallFrame {
   const payload = JSON.stringify(ball);
-  return { seq: ball.seq, payload, bytes: Buffer.byteLength(payload) };
+  return { seq: ball.seq, matchRunId: ball.matchRunId, payload, bytes: Buffer.byteLength(payload) };
 }
 
 export async function readHighWaterMark(matchId: string): Promise<number> {

@@ -15,7 +15,8 @@ import { selectNextBowler } from "../cricket/bowler.js";
 import { generateDelivery } from "../cricket/generator.js";
 import type { CricketState } from "../cricket/types.js";
 import { prisma } from "../config/prisma.js";
-import { publishCommittedDelivery } from "../realtime/publisher.js";
+import { publishCommittedDelivery, publishLeaderboardUpdate } from "../realtime/publisher.js";
+import { settleOverPredictions, voidUnplayedOvers } from "../services/predictionSettlement.service.js";
 import { deliverySelect, serializeDelivery } from "../services/delivery.serializer.js";
 import { AppError } from "../utils/AppError.js";
 import {
@@ -499,6 +500,14 @@ export async function simulateNextDelivery(
         throw stateConflict("Terminal partial over has an invalid legal-ball count");
       }
 
+      if (overCompleted || terminalPartialOver) {
+        // The persisted over contains completedOverRuns, including all extras.
+        await settleOverPredictions(transaction, over.id, now);
+      }
+      if (deliveryResult.isInningsCompleted) {
+        await voidUnplayedOvers(transaction, innings.id, now);
+      }
+
       let nextBowlerId = state.bowlerId;
       if (overCompleted && !deliveryResult.isInningsCompleted) {
         const usageAfterOver = new Map(bowlingUsage);
@@ -625,9 +634,13 @@ export async function simulateNextDelivery(
 
 export async function simulateAndPublishDelivery(
   matchId: string,
+  options: SimulateNextDeliveryOptions = {},
 ): Promise<SimulatedDeliveryResult> {
-  const result = await simulateNextDelivery(matchId);
+  const result = await simulateNextDelivery(matchId, options);
   // Prisma resolves $transaction only after the commit succeeds.
   await publishCommittedDelivery(result.event);
+  if (result.overCompleted || result.inningsCompleted) {
+    await publishLeaderboardUpdate(result.matchId, result.matchRunId, result.seq);
+  }
   return result;
 }

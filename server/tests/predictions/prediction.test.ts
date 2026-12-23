@@ -196,7 +196,7 @@ describe("POST /api/matches/:id/predictions", () => {
     const fan = await createFan();
     const response = await submit(fixture.matchId, fan.token, body);
     expect(response.status).toBe(400);
-    expect(await prisma.prediction.count()).toBe(0);
+    expect(await prisma.prediction.count({ where: { over: { matchId: fixture.matchId } } })).toBe(0);
   });
 
   it("returns 404 for an unknown match", async () => {
@@ -304,7 +304,7 @@ describe("POST /api/matches/:id/predictions", () => {
     const conflicts = responses.filter((response) => response.status === 409);
     expect(conflicts).toHaveLength(9);
     expect(conflicts.every((response) => response.body.code === "PREDICTION_ALREADY_EXISTS")).toBe(true);
-    expect(await prisma.prediction.count()).toBe(1);
+    expect(await prisma.prediction.count({ where: { over: { matchId: fixture.matchId } } })).toBe(1);
   });
 
   it("allows multiple users to predict the same upcoming over", async () => {
@@ -314,7 +314,7 @@ describe("POST /api/matches/:id/predictions", () => {
       submit(fixture.matchId, fan.token, { innings: 1, over: 1, bucket: index % 2 ? "0-5" : "11+" }),
     ));
     expect(responses.map((response) => response.status)).toEqual([201, 201, 201, 201, 201]);
-    expect(await prisma.prediction.count()).toBe(5);
+    expect(await prisma.prediction.count({ where: { over: { matchId: fixture.matchId } } })).toBe(5);
   });
 
   it("serializes a simultaneous first-delivery race into a valid lock order", async () => {
@@ -363,7 +363,7 @@ describe("POST /api/matches/:id/predictions", () => {
     const response = await submit(fixture.matchId, fan.token, { innings: 1, over: 1, bucket: "0-5" });
     expect(response.status).toBe(409);
     expect(response.body.code).toBe("PREDICTION_LOCKED");
-    expect(await prisma.prediction.count()).toBe(0);
+    expect(await prisma.prediction.count({ where: { over: { matchId: fixture.matchId } } })).toBe(0);
   });
 });
 

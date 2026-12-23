@@ -1,6 +1,8 @@
 import type { WebSocket } from "ws";
 import { env } from "../config/env.js";
 import type { SerializedDelivery } from "../services/delivery.serializer.js";
+import type { LeaderboardUpdate } from "../services/leaderboard.service.js";
+import type { ChatEvent } from "../validators/chat.validator.js";
 import { createReplayReader, encodeBall, type ReplayReader } from "./replay.js";
 import { DeliverySequence } from "./sequence.js";
 import type { ConnectionMetadata, HubOptions, ReplayLimits } from "./types.js";
@@ -64,6 +66,23 @@ export class MatchRooms {
 
     const frame = encodeBall(event);
     for (const socket of room) this.sequences.get(socket)?.receive(frame);
+  }
+
+  broadcastLeaderboard(event: LeaderboardUpdate): void {
+    const room = this.rooms.get(event.matchId);
+    if (!room) return;
+    const frame = {
+      throughSeq: event.throughSeq, matchRunId: event.matchRunId, payload: JSON.stringify(event),
+    };
+    for (const socket of room) this.sequences.get(socket)?.receiveLeaderboard(frame);
+  }
+
+  broadcastChat(event: ChatEvent): void {
+    const room = this.rooms.get(event.matchId);
+    if (!room) return;
+    const payload = JSON.stringify(event);
+    const bytes = Buffer.byteLength(payload);
+    for (const socket of room) this.sequences.get(socket)?.receiveChat(payload, bytes);
   }
 
   reconcile(matchId: string, currentSeq: number): void {

@@ -10,7 +10,9 @@ import {
 import { matchSocketUrl } from "../services/config";
 import type { Ball } from "../services/contracts";
 import { matchApi } from "../services/matchApi";
-import { isBall, isSnapshot, record } from "../services/validation";
+import { isBall, isLeaderboardUpdate, isSnapshot, record } from "../services/validation";
+import type { LeaderboardUpdate } from "../services/leaderboardApi";
+import { standingsReceived } from "../features/predictions/leaderboardSlice";
 
 export const connectToMatch = createAction<string>("socket/connect");
 export const disconnectFromMatch = createAction("socket/disconnect");
@@ -37,6 +39,7 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
   let gapCursor: number | null = null;
   let target = 0;
   let checkingBoundary = false;
+  let pendingBoard: LeaderboardUpdate | undefined;
 
   const cursor = () => getState().match.lastProcessedSeq;
   const status = (status: ConnectionStatus, error?: string) =>
@@ -48,6 +51,7 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
     clearTimeout(refresh);
     refresh = retry = undefined;
     checkingBoundary = false;
+    pendingBoard = undefined;
     request?.abort();
     request = undefined;
     if (socket) {
@@ -114,10 +118,20 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
     }, delay);
   }
 
+  // A standings snapshot can wait for a delivery, but never requests replay.
+  function flushBoard() {
+    if (!pendingBoard || pendingBoard.throughSeq > cursor()) return;
+    const event = pendingBoard;
+    pendingBoard = undefined;
+    if (event.matchRunId === getState().match.matchRunId) dispatch(standingsReceived(event));
+  }
+
   function apply(ball: Ball, version: number) {
     const previous = getState().match;
     dispatch(receiveBall(ball));
     if (version !== generation || cursor() !== ball.seq) return;
+    if (previous.matchRunId !== ball.matchRunId) pendingBoard = undefined;
+    flushBoard();
     attempts = 0;
     rejectedCursor = false;
     gapCursor = null;
@@ -148,7 +162,8 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
   }
 
   function open(id: string, version: number, resuming: boolean) {
-    const ws = new WebSocket(matchSocketUrl(id, cursor()));
+    const since = cursor();
+    const ws = new WebSocket(matchSocketUrl(id, since));
     socket = ws;
     ws.onopen = () => {
       if (version !== generation) return;
@@ -164,6 +179,14 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
       try {
         value = JSON.parse(data);
       } catch {
+        return;
+      }
+      if (isLeaderboardUpdate(value, id)) {
+        const { match, leaderboard } = getState();
+        if (value.matchRunId !== match.matchRunId || value.throughSeq < since ||
+            value.throughSeq <= (pendingBoard?.throughSeq ?? leaderboard.latest?.throughSeq ?? 0)) return;
+        pendingBoard = value;
+        flushBoard();
         return;
       }
       if (!isBall(value, id) || value.seq <= cursor()) return;

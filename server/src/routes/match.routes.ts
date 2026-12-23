@@ -10,6 +10,8 @@ import {
   simulateMatchController,
 } from "../controllers/match.controller.js";
 import { predictionRouter } from "./prediction.routes.js";
+import { chatRouter } from "./chat.routes.js";
+import { getLeaderboardController, getMyLeaderboardController } from "../controllers/leaderboard.controller.js";
 
 export const matchRouter = Router();
 
@@ -17,6 +19,9 @@ matchRouter.get("/", listMatchesController);
 matchRouter.get("/:id/balls", getMatchBallsController);
 matchRouter.get("/:id/scorecard", getMatchScorecardController);
 matchRouter.use("/:id/predictions", predictionRouter);
+matchRouter.use("/:id/chat", chatRouter);
+matchRouter.get("/:id/leaderboard", getLeaderboardController);
+matchRouter.get("/:id/leaderboard/me", authenticate, getMyLeaderboardController);
 matchRouter.post(
   "/:id/simulate",
   authenticate,

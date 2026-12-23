@@ -16,7 +16,7 @@ export function createApp(readinessChecks?: ReadinessChecks) {
   const app = express();
 
   app.use(helmet());
-  app.use(cors({ origin: env.CLIENT_URL }));
+  app.use(cors({ origin: env.CLIENT_URL, exposedHeaders: ["Retry-After", "RateLimit-Remaining"] }));
   app.use(express.json({ limit: "10kb" }));
   app.use("/api/auth", authRouter);
   app.use("/api/matches", matchRouter);

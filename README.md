@@ -225,12 +225,12 @@ The timestamp comes from the persisted ball.
    `simulateAndPublishDelivery`. The transaction selects the inserted ball
    and uses the shared REST serializer. Only a successful commit reaches
    the publisher. There is no Redis I/O inside the transaction.
-2. The producer publishes once on `krikbuzz:match:<id>`. Each API process
+2. The producer publishes the ball once on `krikbuzz:match:<id>`. Each API process
    waits for its own Redis `PSUBSCRIBE krikbuzz:match:*` acknowledgement
    before listening. Subscription, publication and ordinary Redis commands
    use separate connections. The subscriber reconnects and subscribes again
    after a disconnect. New upgrades receive HTTP 503 while it recovers.
-3. The subscriber validates JSON, the ball schema and the channel match. It
+3. The subscriber validates JSON, the event type and schema, and the channel match. It
    encodes one frame per room. Contiguous live events go straight to open
    sockets without a database read. Each socket has one ordered sender.
 
@@ -238,7 +238,7 @@ The timestamp comes from the persisted ball.
 
 1. The socket joins its room in `REPLAYING` mode before reading the committed
    `Match.currentSeq`. That value fixes the replay high-water mark. Redis
-   events arriving during the read or replay enter a bounded map keyed by
+   ball events arriving during the read or replay enter a bounded map keyed by
    sequence number.
 2. PostgreSQL returns ascending pages with `seq > lastSentSeq` and
    `seq <= highWaterMark`, using the unique `(matchId, seq)` index. The
@@ -359,7 +359,7 @@ deliveries in the latest match run. Wides do not count as balls faced. For this
 engine's simplified convention, a no-ball counts as a ball faced, and any
 batter runs off it are credited to the batter.
 
-## Prediction API (Step 11A)
+## Predictions and leaderboard
 
 Predictions require a valid Bearer token and are accepted only for the
 immediate next prepared `UPCOMING` over in the active innings and MatchRun.
@@ -375,7 +375,9 @@ Submit exactly one of the bucket strings `0-5`, `6-10`, or `11+`:
 
 ```powershell
 $headers = @{ Authorization = "Bearer $env:KRIKBUZZ_FAN_TOKEN" }
-$predictionBody = @{ innings = 1; over = 8; bucket = "6-10" } | ConvertTo-Json
+$window = Invoke-RestMethod http://localhost:5000/api/matches/demo/predictions/current
+if (-not $window.isOpen) { throw $window.closedReason }
+$predictionBody = @{ innings = $window.innings; over = $window.over; bucket = "6-10" } | ConvertTo-Json
 Invoke-RestMethod -Method Post `
    -Uri http://localhost:5000/api/matches/demo/predictions `
    -Headers $headers -ContentType "application/json" -Body $predictionBody
@@ -385,10 +387,258 @@ Obtain the token through `/api/auth/login` and keep it in the local
 `KRIKBUZZ_FAN_TOKEN` environment variable; do not commit credentials or tokens.
 `GET /api/matches/:id/predictions/me` uses the same Bearer header and returns
 only that user's entries for the latest MatchRun, ordered by innings and over,
-with pending/scored status and any awarded points. No public endpoint returns
-another fan's prediction details. Repeated submissions return
-`PREDICTION_ALREADY_EXISTS`; an over that has started returns
-`PREDICTION_LOCKED`. Points settlement is not part of this step.
+with `bucket`, `points`, `status`, `submittedAt`, `scoredAt`, `actualRuns` and
+`actualBucket`. Final runs are available for full and partial overs. Only
+six-legal-ball overs have an actual bucket. Repeated submissions return
+`PREDICTION_ALREADY_EXISTS`. An over that has started returns `PREDICTION_LOCKED`.
+
+### Settlement
+
+The sixth legal delivery scores the over, even if it also ends the innings.
+Wides and no-balls add runs without advancing the legal delivery count.
+The ordered buckets are `0-5`, `6-10` and `11+`. Guessing one bucket higher
+or lower earns the same three points.
+
+| Prediction | Actual 0–5 | Actual 6–10 | Actual 11+ |
+| --- | ---: | ---: | ---: |
+| 0–5 | 10 | 3 | 0 |
+| 6–10 | 3 | 10 | 3 |
+| 11+ | 0 | 3 | 10 |
+
+Both the simulator and admin route use the delivery transaction. After locking
+the match and over, the transaction persists the final over total from the
+scoring engine. A conditional update claims the completed over only if
+`Over.scoredAt` is null and returns its persisted total. One parameterized
+bulk update sets points and timestamps on pending picks. Even an empty over
+gets a marker. Repeating the claim changes nothing. Rollback undoes both
+writes together with the ball and sequence. There is no separate user balance.
+
+| Status | Prediction.scoredAt | Prediction.points |
+| --- | --- | --- |
+| pending | null | null |
+| scored | settlement time | 10, 3 or 0 |
+| void | settlement time | null |
+
+An innings-ending partial over is void. A separate bulk statement in the
+same transaction voids any prepared but unplayed overs of that innings.
+Their original start and completion times stay null. This representation
+preserves history and distinguishes a miss from a void without a schema change.
+
+For a match played under Step 11A, run `npx tsx prisma/settle-predictions.ts demo`
+from `server` once against the intended database, replacing `demo` with the
+match ID. This optional upgrade uses the same settlement code across that
+match's historical runs. It skips active windows and finalized predictions,
+can safely resume after interruption and emits no historical live events.
+
+### Standings
+
+`GET /api/matches/:id/leaderboard` is public. It returns the full standings
+for both innings of the latest MatchRun. A completed run stays visible until
+the next run starts. No settled predictions gives an empty array. An unknown
+match returns HTTP 404. PostgreSQL aggregates picks and assigns sequential
+ranks by points descending, exact picks descending, then user ID ascending.
+The API streams batches of 256 rows from one consistent database snapshot.
+
+```json
+{
+  "matchId": "demo",
+  "matchRunId": "run-id",
+  "leaderboard": [
+    {
+      "rank": 1, "userId": "fan-id", "name": "Sumit", "totalPoints": 79,
+      "correctPredictions": 7, "adjacentPredictions": 3,
+      "totalPredictions": 12, "accuracy": 58.33
+    }
+  ]
+}
+```
+
+`GET /api/matches/:id/leaderboard/me` requires a Bearer token. The response
+includes the authenticated user's global rank and statistics plus
+`incorrectPredictions`, `pendingPredictions` and `voidPredictions`. A user
+with no scored picks has a null rank and zero accuracy. Only scored picks
+count toward `totalPredictions`. Accuracy is the percentage of those picks
+that were exact, rounded to two decimal places.
+
+```powershell
+$match = "http://localhost:5000/api/matches/demo"
+Invoke-RestMethod "$match/leaderboard" | ConvertTo-Json -Depth 4
+Invoke-RestMethod "$match/leaderboard/me" -Headers $headers
+Invoke-RestMethod "$match/predictions/me" -Headers $headers | ConvertTo-Json -Depth 4
+```
+
+### Live standings
+
+After commit the producer publishes the ball first. When an over settles,
+it queries up to 20 leaders for that specific run through the committed
+ball and publishes a second event on the same Redis match channel.
+
+```json
+{"type":"leaderboard_update","matchId":"demo","matchRunId":"run-id","throughSeq":125,"leaderboard":[]}
+```
+
+Entries use the same public fields as REST. Each socket keeps only the
+newest pending standings snapshot and waits for the corresponding ball
+before sending it. A leaderboard event cannot advance `lastSentSeq`, request
+replay or enter the ball buffer. Older or duplicate updates are ignored.
+Redis failure leaves committed points intact. Updates can be missed during
+disconnection or congestion. Clients should reload standings from REST on
+reconnect and on MatchRun changes, ignore other runs and discard stale
+`throughSeq` values. Only balls participate in ordered replay.
+
+Run `npm test -- tests/predictions` from `server` for settlement, ranking,
+the isolated 500-pick measurement and WebSocket integration tests.
+
+## Fan chat
+
+### Configure Gemini
+
+Use the official [Google Gen AI SDK](https://github.com/googleapis/js-genai).
+In the ignored `server/.env`, set `GEMINI_API_KEY` to a server-side key.
+Choose `GEMINI_MODEL` from the [models available to that key](https://ai.google.dev/api/models)
+and confirm it supports `generateContent` with
+[structured JSON output](https://ai.google.dev/gemini-api/docs/structured-output).
+There is no default model. After installing dependencies, this optional PowerShell
+command from `server` lists model names and supported actions without printing the key.
+
+```powershell
+@'
+import "dotenv/config";
+import { GoogleGenAI } from "@google/genai";
+if (!process.env.GEMINI_API_KEY) throw new Error("Set GEMINI_API_KEY in server/.env");
+try {
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { timeout: 8000, retryOptions: { attempts: 1 } } });
+  for await (const model of await ai.models.list()) console.log(model.name, model.supportedActions);
+} catch {
+  console.error("Model listing failed. Check the key and network access.");
+  process.exitCode = 1;
+}
+'@ | node --input-type=module
+```
+
+`GEMINI_TIMEOUT_MS` defaults to 8000 and accepts 1 to 120000 milliseconds.
+Restart the API after editing the file. The SDK client is created on demand.
+Missing credentials leave history, matches and other endpoints available.
+Keep the key out of client environment variables, logs and source control.
+
+### Submit a fan message
+
+`POST /api/matches/:id/chat` requires a Bearer token and exactly
+`{"text":"What a beautiful six!"}` with your own text. After trimming, the
+message must contain 1 to 500 Unicode code points. Control characters,
+invalid surrogate characters and extra properties return 400.
+The authenticated account supplies the user ID and display name. The server
+masks recognizable pasted email addresses, Bearer tokens, JWTs, Google API
+keys and bcrypt hashes before moderation and storage. Avoid sharing secrets
+in chat. This masking cannot recognize every possible private value.
+
+On success, HTTP 201 returns the persisted ID and server timestamp.
+
+```json
+{"message":{"id":"message-id","matchId":"demo","user":{"id":"fan-id","name":"Sumit"},"text":"What a beautiful six!","createdAt":"2026-01-01T12:00:00.000Z"}}
+```
+
+1. Authentication, body validation and the match lookup happen before charging
+   a slot. Missing or invalid authentication returns 401. A missing match returns 404.
+2. One Redis Lua script uses `TIME` and a sorted set per user across all matches
+   and API instances. The default key is `krikbuzz:ratelimit:chat:<userId>`.
+   Tests use an isolated `REDIS_CHANNEL_PREFIX`. The script drops scores at
+   or before ten seconds ago, counts the survivors and admits at most five
+   attempts. Each admitted attempt adds a unique UUID scored in microseconds
+   and refreshes the ten-second TTL. No other request can interleave those steps.
+3. `RateLimit-Remaining` reports available slots. HTTP 429 with
+   `CHAT_RATE_LIMITED` and `Retry-After` in rounded-up seconds uses the oldest
+   surviving score. A 429 neither adds a score nor extends the expiry. Redis
+   failure returns 503 with `CHAT_RATE_LIMIT_UNAVAILABLE` before any AI call.
+   Moderation rejections and provider failures consume their admitted slots.
+4. Gemini gets only the sanitized message as untrusted data, separate from
+   the moderation policy for English, Hindi and Hinglish. The policy allows
+   cricket criticism and harmless banter while screening for direct or disguised
+   abuse, harassment, hate, threats and sexual abuse. Zod accepts only matching
+   boolean and category pairs. A valid abuse verdict returns HTTP 422.
+
+```json
+{"status":"error","code":"MESSAGE_REJECTED","message":"This message violates community guidelines."}
+```
+
+A missing key or model, timeout, incomplete or invalid result, or provider error
+returns HTTP 503 with `MODERATION_UNAVAILABLE`. The server makes one attempt
+with automatic continuation disabled. No database transaction is held during
+moderation. Only an approved message is inserted in PostgreSQL.
+
+### Realtime delivery and recovery
+
+After the insert commits, the API publishes once on the existing Redis
+match channel. Each hub validates both the payload and channel, then sends
+the event only to sockets in the corresponding room on the existing connection.
+
+```json
+{"type":"chat_message","matchId":"demo","message":{"id":"message-id","user":{"id":"fan-id","name":"Sumit"},"text":"What a beautiful six!","createdAt":"2026-01-01T12:00:00.000Z"}}
+```
+
+During ball replay, chat waits in a separate queue bounded by the existing
+event and byte limits. Chat never moves the ball cursor, triggers gap repair
+or replaces a leaderboard snapshot. Slow sockets and full queues can miss
+notifications. A publication failure logs only the saved message ID and
+preserves the 201 response. The database insert is never retried.
+
+`GET /api/matches/:id/chat?limit=30&before=<cursor>` is public. Omit
+`before` for the newest page. The limit defaults to 30 and ranges from 1 to 100.
+Each page displays messages in ascending `(createdAt, id)` order, using the
+same public fields as POST. Pass `nextCursor` unchanged to fetch the preceding
+page. It identifies the oldest displayed message and excludes it from that
+page. Invalid, missing-row and cross-match cursors return 400.
+
+```json
+{"messages":[],"nextCursor":null,"hasMore":false}
+```
+
+On reconnect, buffer incoming chat events on the match socket first, then
+fetch the newest history page. Follow `before` backwards until you overlap
+the last saved history and cover all rows sharing its timestamp, or reach
+`hasMore: false`. Merge buffered events, history and local sends by persisted
+message ID and sort by timestamp then ID. Refresh history on focus or
+periodically to cover lost notifications even without a socket disconnect.
+The WebSocket `since` parameter remains exclusively for balls.
+
+### Manual checks
+
+Start Docker services, seed the demo match and start the API as above.
+Use a fan token from `POST /api/auth/login` in `KRIKBUZZ_FAN_TOKEN`.
+The POST below calls Gemini when configured and saves an approved message.
+
+```powershell
+$chat = "http://localhost:5000/api/matches/demo/chat"
+$headers = @{ Authorization = "Bearer $env:KRIKBUZZ_FAN_TOKEN" }
+$body = @{ text = "What a beautiful six!" } | ConvertTo-Json
+Invoke-RestMethod -Uri $chat -Method Post -Headers $headers -ContentType "application/json" -Body $body
+$page = Invoke-RestMethod -Uri "${chat}?limit=30"
+$page | ConvertTo-Json -Depth 5
+if ($page.hasMore) { Invoke-RestMethod -Uri "${chat}?limit=30&before=$($page.nextCursor)" | ConvertTo-Json -Depth 5 }
+```
+
+From `server`, run `npm test -- tests/chat` for isolated PostgreSQL, Redis,
+HTTP and WebSocket checks. The automated suite mocks the Gemini SDK.
+For a separate optional real-provider check after configuration, run the
+following from `server`. It requests at most two decisions, uses real quota
+and writes no chat rows. Inspect the returned verdicts for ordinary banter
+and a synthetic threat.
+
+```powershell
+npm run build
+@'
+import { moderateChatMessage } from "./dist/services/moderation.service.js";
+for (const text of ["Kya six tha! Great batting!", "I will hurt you after this match."]) {
+  try {
+    console.log(await moderateChatMessage(text));
+  } catch {
+    console.error("Moderation unavailable. Check the key, model, quota and timeout.");
+    process.exitCode = 1;
+    break;
+  }
+}
+'@ | node --input-type=module
+```
 
 ## Start the web client
 
@@ -414,6 +664,31 @@ innings, including the first innings during the chase. Authentication is held
 in memory only: refreshing the page requires signing in again. An expired
 session is cleared and prompts the fan to sign in again without interrupting
 the public match stream.
+
+**Predictions** shows the next eligible over, the scoring rules, your rank
+and your prediction history. On desktop the prediction card also appears
+above the player tables. Select a runs range and submit it once. Guests can
+choose before signing in. The client checks the window again after login
+and keeps a selection only for the same run, innings and over. Signing in
+never submits automatically. Confirmed picks stay locked.
+
+**Leaderboard** uses server ranks and shows 20 fans at a time. Use **Show
+more** for additional rows. The desktop sidebar shows the first five.
+The single match socket delivers live leaders separately from balls. An
+early update waits for its ball. Each settlement refreshes the full REST
+standings, personal rank and history. The client keys responses by run,
+connection and update sequence so late responses cannot replace newer data.
+Private requests require a session. Changing accounts clears private data.
+
+To check recovery, open two browser sessions, submit different picks for
+the same over and take one session offline in DevTools. The last standings
+stay visible with a warning. Submissions are disabled and never queued.
+Reconnect after settlement and compare both ranks and prediction histories
+with the REST responses above.
+
+[Desktop leaderboard](docs/screenshots/leaderboard-desktop.png) ·
+[Mobile predictions and history](docs/screenshots/predictions-mobile.png) ·
+[Mobile leaderboard](docs/screenshots/leaderboard-mobile.png)
 
 **Commentary** expands the newest-first timeline. **Show more** reveals
 earlier deliveries held in memory. The initial snapshot supplies up to 12,

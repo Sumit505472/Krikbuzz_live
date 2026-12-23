@@ -1,7 +1,7 @@
 import { setImmediate as yieldTurn, setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { readHighWaterMark, type ReplayReader } from "./replay.js";
-import type { BallFrame, ConnectionMetadata, ReplayLimits } from "./types.js";
+import type { BallFrame, ConnectionMetadata, LeaderboardFrame, ReplayLimits } from "./types.js";
 
 // REPLAYING owns the cursor until the drain synchronously hands it back to LIVE.
 // lastSentSeq records an enqueue at this server, never a client acknowledgement.
@@ -11,6 +11,11 @@ export class DeliverySequence implements ConnectionMetadata {
   readonly pending = new Map<number, BallFrame>();
   pendingBytes = 0;
   private targetSeq: number;
+  private lastRunId?: string;
+  private leaderboardThrough = 0;
+  private pendingLeaderboard?: LeaderboardFrame;
+  private readonly pendingChat: { payload: string; bytes: number }[] = [];
+  private chatBytes = 0;
   private readonly cancellation = new AbortController();
 
   constructor(
@@ -31,6 +36,9 @@ export class DeliverySequence implements ConnectionMetadata {
     this.mode = "CLOSED";
     this.cancellation.abort();
     this.pending.clear();
+    this.pendingChat.length = 0;
+    this.chatBytes = 0;
+    this.pendingLeaderboard = undefined;
     this.pendingBytes = 0;
   }
 
@@ -54,6 +62,7 @@ export class DeliverySequence implements ConnectionMetadata {
     if (this.mode === "LIVE" && frame.seq === this.lastSentSeq + 1 &&
         this.socket.bufferedAmount < this.limits.maxBufferedBytes) {
       this.enqueue(frame);
+      this.flushLeaderboard();
       return;
     }
 
@@ -65,6 +74,53 @@ export class DeliverySequence implements ConnectionMetadata {
     this.pending.set(frame.seq, frame);
     this.pendingBytes += frame.bytes;
     this.recoverThrough(frame.seq);
+  }
+
+  // Keep at most one replaceable snapshot. Only balls and reconciliation
+  // may move the replay target or lastSentSeq.
+  receiveLeaderboard(frame: LeaderboardFrame): void {
+    if (!this.open || frame.throughSeq <= this.leaderboardThrough || frame.throughSeq < this.since) return;
+    this.leaderboardThrough = frame.throughSeq;
+    this.pendingLeaderboard = frame;
+    this.flushLeaderboard();
+  }
+
+  private flushLeaderboard(): void {
+    const frame = this.pendingLeaderboard;
+    if (!frame || !this.open || this.mode !== "LIVE" || frame.throughSeq > this.lastSentSeq) return;
+    this.pendingLeaderboard = undefined;
+    if (this.lastRunId && this.lastRunId !== frame.matchRunId) return;
+    // A congested client can recover standings over REST. Prioritize the ball stream.
+    if (this.socket.bufferedAmount >= this.limits.maxBufferedBytes) return;
+    try {
+      this.socket.send(frame.payload, (error) => {
+        if (error) this.close(1013, "Write failed. Retry from last processed seq");
+      });
+    } catch {
+      this.close(1013, "Write failed. Retry from last processed seq");
+    }
+  }
+
+  // Chat has its own bounded queue. Never displace a ball or restart replay for chat.
+  receiveChat(payload: string, bytes: number): void {
+    if (!this.open) return;
+    if (this.mode === "REPLAYING") {
+      if (this.pendingChat.length < this.limits.maxPendingEvents &&
+          this.chatBytes + bytes <= this.limits.maxPendingBytes) {
+        this.pendingChat.push({ payload, bytes });
+        this.chatBytes += bytes;
+      }
+      return;
+    }
+    // Slow clients can merge history by message ID over REST.
+    if (this.socket.bufferedAmount + bytes > this.limits.maxBufferedBytes) return;
+    try {
+      this.socket.send(payload, (error) => {
+        if (error) console.warn("[WS] Chat write failed");
+      });
+    } catch {
+      console.warn("[WS] Chat write failed");
+    }
   }
 
   recoverThrough(seq: number): void {
@@ -87,6 +143,7 @@ export class DeliverySequence implements ConnectionMetadata {
       return;
     }
     this.lastSentSeq = frame.seq;
+    this.lastRunId = frame.matchRunId;
     const duplicate = this.pending.get(frame.seq);
     if (duplicate) {
       this.pending.delete(frame.seq);
@@ -157,7 +214,13 @@ export class DeliverySequence implements ConnectionMetadata {
         }
       }
       // No await between the last target check and switching to normal fan-out.
-      if (this.open) this.mode = "LIVE";
+      if (this.open) {
+        this.mode = "LIVE";
+        this.flushLeaderboard();
+        for (const frame of this.pendingChat) this.receiveChat(frame.payload, frame.bytes);
+        this.pendingChat.length = 0;
+        this.chatBytes = 0;
+      }
     } catch (error) {
       if (!this.open) return;
       const name = error instanceof Error ? error.name : "UnknownError";

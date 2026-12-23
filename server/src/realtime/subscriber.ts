@@ -2,7 +2,9 @@ import { z } from "zod";
 import { createRedisClient, disconnectRedis } from "../config/redis.js";
 import { ExtraType } from "../generated/prisma/enums.js";
 import type { SerializedDelivery } from "../services/delivery.serializer.js";
+import { LIVE_LEADERBOARD_SIZE, type LeaderboardUpdate } from "../services/leaderboard.service.js";
 import { withTimeout } from "../utils/withTimeout.js";
+import { chatEventSchema, type ChatEvent } from "../validators/chat.validator.js";
 import { matchChannel, matchPattern, reconnectDelay } from "./channels.js";
 
 const player = z.strictObject({ id: z.string().min(1), name: z.string().min(1) });
@@ -36,9 +38,30 @@ const ballSchema = z.strictObject({
   timestamp: z.iso.datetime(),
 }) satisfies z.ZodType<SerializedDelivery>;
 
+const leaderboardSchema = z.strictObject({
+  type: z.literal("leaderboard_update"),
+  matchId: z.string().min(1),
+  matchRunId: z.string().min(1),
+  throughSeq: z.int().positive(),
+  leaderboard: z.array(z.strictObject({
+    rank: z.int().positive().max(LIVE_LEADERBOARD_SIZE),
+    userId: z.string().min(1),
+    name: z.string().min(1),
+    totalPoints: count,
+    correctPredictions: count,
+    adjacentPredictions: count,
+    totalPredictions: z.int().positive(),
+    accuracy: z.number().min(0).max(100),
+  })).max(LIVE_LEADERBOARD_SIZE),
+}) satisfies z.ZodType<LeaderboardUpdate>;
+
+const matchEventSchema = z.discriminatedUnion("type", [ballSchema, leaderboardSchema, chatEventSchema]);
+
 export async function subscribeToDeliveries(
   onDelivery: (event: SerializedDelivery) => void,
   onResubscribed?: () => void,
+  onLeaderboard?: (event: LeaderboardUpdate) => void,
+  onChat?: (event: ChatEvent) => void,
 ) {
   const client = createRedisClient({
     retryStrategy: reconnectDelay,
@@ -58,12 +81,14 @@ export async function subscribeToDeliveries(
       console.warn("[REALTIME] Dropped invalid JSON");
       return;
     }
-    const parsed = ballSchema.safeParse(data);
+    const parsed = matchEventSchema.safeParse(data);
     if (!parsed.success || channel !== matchChannel(parsed.data.matchId)) {
-      console.warn("[REALTIME] Dropped invalid delivery or channel mismatch");
+      console.warn("[REALTIME] Dropped invalid match event or channel mismatch");
       return;
     }
-    onDelivery(parsed.data);
+    if (parsed.data.type === "ball") onDelivery(parsed.data);
+    else if (parsed.data.type === "leaderboard_update") onLeaderboard?.(parsed.data);
+    else onChat?.(parsed.data);
   });
 
   const subscribe = async () => {

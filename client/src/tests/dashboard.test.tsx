@@ -251,8 +251,13 @@ describe("connection and navigation", () => {
     const data = snapshot();
     data.last12Deliveries = Array.from({ length: 12 }, (_, i) => ball(29 + i, { commentary: `Delivery ${29 + i}` }));
     const card = { matchId: "demo", matchRunId: "run1", innings: [firstInnings()] };
-    const fetchMock = vi.fn(async (input: Request) =>
-      Response.json(input.url.endsWith("/scorecard") ? card : data));
+    const fetchMock = vi.fn(async (input: Request) => {
+      const scope = { matchId: "demo", matchRunId: card.matchRunId };
+      if (input.url.endsWith("/leaderboard")) return Response.json({ ...scope, leaderboard: [] });
+      if (input.url.endsWith("/predictions/current")) return Response.json({ ...scope, isOpen: false });
+      return Response.json(input.url.endsWith("/scorecard") ? card : data);
+    });
+    const matchReads = () => fetchMock.mock.calls.filter(([req]) => /\/demo(\/scorecard)?$/.test(req.url));
     vi.stubGlobal("fetch", fetchMock);
     let sockets = 0;
     class Socket {
@@ -276,22 +281,23 @@ describe("connection and navigation", () => {
       expect(host.querySelector("#match-panel li")?.textContent).toContain("Delivery 40");
       await act(async () => host.querySelector<HTMLButtonElement>("#match-panel button")!.click());
       expect(host.querySelectorAll("#match-panel li")).toHaveLength(12);
-      await act(async () => tabs[1].click());
-      expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+      const commentary = Array.from(tabs).find((tab) => tab.textContent === "Commentary")!;
+      await act(async () => commentary.click());
+      expect(commentary.getAttribute("aria-selected")).toBe("true");
       await act(async () => {
-        tabs[1].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        commentary.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
       });
       expect(host.querySelector("#match-panel")?.textContent).toContain("Overs per innings");
       await act(async () => tabs[0].click());
       expect(sockets).toBe(1);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(matchReads()).toHaveLength(2);
       expect(store.getState().match.lastProcessedSeq).toBe(40);
       await act(async () => {
         store.dispatch(receiveBall(ball(41)));
         store.dispatch(receiveBall(ball(42)));
       });
       await act(async () => { await vi.advanceTimersByTimeAsync(200); });
-      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(matchReads()).toHaveLength(3);
       expect(sockets).toBe(1);
       await act(async () => {
         store.dispatch(receiveBall(ball(43, { matchRunId: "run2", commentary: "Next match" })));
@@ -303,7 +309,7 @@ describe("connection and navigation", () => {
       card.innings[0].batting[0].runs = 4;
       await act(async () => { await vi.advanceTimersByTimeAsync(200); });
       expect(host.querySelector("tbody td")?.textContent).toBe("4");
-      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(matchReads()).toHaveLength(4);
       expect(sockets).toBe(1);
     } finally {
       await act(async () => root.unmount());
