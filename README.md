@@ -359,6 +359,37 @@ deliveries in the latest match run. Wides do not count as balls faced. For this
 engine's simplified convention, a no-ball counts as a ball faced, and any
 batter runs off it are credited to the batter.
 
+## Prediction API (Step 11A)
+
+Predictions require a valid Bearer token and are accepted only for the
+immediate next prepared `UPCOMING` over in the active innings and MatchRun.
+The current live over is already locked as soon as its first delivery starts,
+including a wide or no-ball. A completed over opens its prepared successor.
+`GET /api/matches/:id/predictions/current` is public and returns `isOpen`,
+the eligible innings/over when available, and `availableBuckets`. A closed
+opportunity includes `closedReason` (`MATCH_NOT_ACTIVE` or
+`NO_UPCOMING_OVER`); submit requests are revalidated in a transaction and
+return HTTP 409 if the window closes or changes.
+
+Submit exactly one of the bucket strings `0-5`, `6-10`, or `11+`:
+
+```powershell
+$headers = @{ Authorization = "Bearer $env:KRIKBUZZ_FAN_TOKEN" }
+$predictionBody = @{ innings = 1; over = 8; bucket = "6-10" } | ConvertTo-Json
+Invoke-RestMethod -Method Post `
+   -Uri http://localhost:5000/api/matches/demo/predictions `
+   -Headers $headers -ContentType "application/json" -Body $predictionBody
+```
+
+Obtain the token through `/api/auth/login` and keep it in the local
+`KRIKBUZZ_FAN_TOKEN` environment variable; do not commit credentials or tokens.
+`GET /api/matches/:id/predictions/me` uses the same Bearer header and returns
+only that user's entries for the latest MatchRun, ordered by innings and over,
+with pending/scored status and any awarded points. No public endpoint returns
+another fan's prediction details. Repeated submissions return
+`PREDICTION_ALREADY_EXISTS`; an over that has started returns
+`PREDICTION_LOCKED`. Points settlement is not part of this step.
+
 ## Start the web client
 
 In another terminal:
@@ -369,9 +400,102 @@ npm install
 npm run dev
 ```
 
-Vite prints the local client URL (normally `http://localhost:5173`). The client
-is currently a placeholder; product functionality will be added in later
-implementation steps.
+Open `http://localhost:5173` with the API and one simulator running. The public
+`demo` match opens on **Live** with the current innings, latest six deliveries,
+batters, bowler and current over. On phones, scrolling past the scoreboard
+pins a compact score below the header. The first-innings projection is an
+estimate using the current run rate and scheduled overs. The second innings
+shows the first score, target and chase requirements when available.
+
+Guests can watch the public match. Sign in and account creation are available
+from the header; the account menu shows the signed-in profile and sign-out
+control. **Scorecard** shows batting and bowling figures for each available
+innings, including the first innings during the chase. Authentication is held
+in memory only: refreshing the page requires signing in again. An expired
+session is cleared and prompts the fan to sign in again without interrupting
+the public match stream.
+
+**Commentary** expands the newest-first timeline. **Show more** reveals
+earlier deliveries held in memory. The initial snapshot supplies up to 12,
+and the browser retains up to 200 from the same match run. Delivery numbers
+include wides and no-balls. An over summary needs consecutive deliveries
+from the start of the over through its sixth legal ball. Pending commentary
+uses the delivery facts until text arrives. **Match Info** shows the teams,
+format and innings details. Use the arrow keys, Home or End to switch tabs.
+
+[Step 10C desktop screenshot](docs/screenshots/step-10c-desktop.png) ·
+[Step 10C mobile screenshot](docs/screenshots/step-10c-mobile.png)
+
+| Public client setting | Development default | Production default |
+| --- | --- | --- |
+| `VITE_API_URL` | `http://localhost:5000/api` | `/api` |
+| `VITE_WS_URL` | `ws://localhost:5000/ws` | Same origin at `/ws` |
+
+Copy `client/.env.example` to `client/.env.local` only when overriding
+development settings. Leave both variables unset for a same-origin build.
+HTTPS pages use secure WebSockets. The production server must forward the
+`/ws` upgrade and `/api` requests. Vite exposes `VITE_*` values to browsers,
+so keep secrets in the backend environment.
+
+### Client synchronization
+
+RTK Query handles health, authentication, match requests, scorecards, REST
+replay and admin simulation. Protected requests use the in-memory bearer
+token. Logging out clears the session and RTK Query cache. The live match
+remains public; logout and authentication expiry do not disconnect its socket.
+The JWT is never persisted. A page refresh discards credentials and requires a
+new sign-in.
+
+1. On page load, the client can display a saved score while requesting
+   `GET /api/matches/demo`. It opens one native socket using the fresh
+   snapshot's `currentSeq`. A saved score never sets the opening cursor.
+2. The match slice owns the live scoreboard. It accepts only the next ball,
+   stores the supplied score and advances the cursor in the same action.
+   It keeps up to 200 recent deliveries from the current run. A new run clears
+   previous-run data and continues the match-wide sequence.
+3. Ball events describe the players involved in a delivery. Changes to
+   players, innings, match runs and chase details trigger a coalesced snapshot
+   refresh. Only a response for the selected match at the processed sequence
+   can update these details. The browser never calculates the official score.
+4. During reconnect, the middleware resumes from the last processed sequence.
+   A fresh snapshot provides a catch-up boundary. The client waits for the
+   ordered messages to reach that boundary. No completion frame is required.
+   A sequence gap first requests WebSocket replay. Repeating the same gap
+   triggers a REST replay from the processed cursor, checked one ball at a time.
+5. The scoreboard remains visible offline. Unexpected disconnects and code
+   1013 use exponential backoff with jitter capped at 30 seconds. Code 1008
+   reloads an authoritative cursor once. A repeated rejection stops automatic
+   retries until the user retries manually. Switching matches or unmounting
+   removes old socket handlers, browser listeners, network requests and timers.
+
+The live tables and **Scorecard** share an RTK Query request to
+`GET /api/matches/demo/scorecard`. The client coalesces rapid deliveries during
+catch-up and checks the match run before using the response. Innings selection
+uses the innings present in the server response; active batters and bowler are
+highlighted only when that innings is current. A dash marks a figure that is
+unavailable, such as economy before the bowler's first legal delivery.
+
+The optional `localStorage` entry `krikbuzz:score:v1:<matchId>` contains a
+public score, the batting team ID, any chase target, the matching cursor
+and the save time in one write. Invalid entries are
+discarded. The application works without browser storage. Tokens, passwords
+and historical delivery lists stay out of this cache.
+
+### Check browser recovery
+
+Open the browser Network panel and filter WebSockets by `/ws?matchId=demo`.
+Note the latest ball frame's `seq` in DevTools and select **Offline**.
+Confirm the score stays visible, the live label disappears and the banner
+offers **Retry**. Keep the simulator running for several balls, then restore
+the network. Check that one match socket resumes from the recorded sequence
+and receives the intervening balls in order. Confirm the commentary and player
+figures update. Compare the score at the same sequence with the API from PowerShell.
+
+```powershell
+$snapshot = Invoke-RestMethod http://localhost:5000/api/matches/demo
+$snapshot.currentSeq
+$snapshot.currentInnings | Select-Object totalRuns, wickets, overs, runRate
+```
 
 ## Verify
 
@@ -437,6 +561,7 @@ create isolated records and do not clear or reset either database.
 From `client`:
 
 ```powershell
+npm test
 npm run typecheck
 npm run build
 ```

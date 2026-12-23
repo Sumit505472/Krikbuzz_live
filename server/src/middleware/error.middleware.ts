@@ -57,5 +57,6 @@ export const errorMiddleware: ErrorRequestHandler = (
   response.status(statusCode).json({
     status: "error",
     message,
+    ...(isExpectedError && error.code ? { code: error.code } : {}),
   });
 };

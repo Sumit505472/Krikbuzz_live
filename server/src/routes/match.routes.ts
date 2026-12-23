@@ -9,12 +9,14 @@ import {
   listMatchesController,
   simulateMatchController,
 } from "../controllers/match.controller.js";
+import { predictionRouter } from "./prediction.routes.js";
 
 export const matchRouter = Router();
 
 matchRouter.get("/", listMatchesController);
 matchRouter.get("/:id/balls", getMatchBallsController);
 matchRouter.get("/:id/scorecard", getMatchScorecardController);
+matchRouter.use("/:id/predictions", predictionRouter);
 matchRouter.post(
   "/:id/simulate",
   authenticate,
