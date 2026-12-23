@@ -1,15 +1,135 @@
 @import "tailwindcss";
 
-:root {
-  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+@theme {
+  --color-page: #080d18;
+  --color-panel: #111827;
+  --color-elevated: #182235;
+  --color-line: #243044;
+  --color-primary: #22c55e;
+  --color-accent: #3b82f6;
+  --color-purple: #8b5cf6;
+  --color-danger: #ef4444;
+  --color-ink: #f8fafc;
+  --color-muted: #94a3b8;
+  --font-sans: Inter, ui-sans-serif, system-ui, sans-serif;
+  --default-transition-duration: 180ms;
 }
 
-body {
-  min-width: 320px;
-  min-height: 100vh;
-  margin: 0;
+@layer base {
+  :root {
+    color-scheme: dark;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    scroll-padding-top: 7rem;
+  }
+  body {
+    @apply min-h-screen bg-page text-ink;
+  }
+  button { cursor: pointer; }
+  :focus-visible {
+    outline: 2px solid #86efac;
+    outline-offset: -3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}
+
+@layer components {
+  .shell {
+    width: min(1280px, 100% - clamp(24px, 7vw, 112px));
+    margin-inline: auto;
+  }
+  .match-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .match-stats {
+    @apply min-w-0 items-start gap-4 sm:grid-cols-2 lg:grid-cols-1 lg:gap-5;
+  }
+  .panel {
+    @apply min-w-0 rounded-2xl border border-line bg-panel shadow-sm;
+  }
+  .panel-heading {
+    @apply flex min-h-14 items-center gap-2.5 px-4 sm:min-h-15 sm:px-5;
+  }
+  .panel-heading h2 {
+    @apply text-base font-bold tracking-tight sm:text-[17px];
+  }
+  .panel-meta {
+    @apply ml-auto text-xs font-medium text-muted;
+  }
+  .stadium {
+    background-image: linear-gradient(90deg, #111c30 0%, #111c30f5 27%, #111c30d9 45%, #101b2e1a 95%), url("/stadium.svg");
+    background-size: cover;
+    background-repeat: no-repeat;
+    background-position: right bottom;
+  }
+  .teams {
+    text-shadow: 0 1px 5px #080d18b3;
+  }
+  .team-shield {
+    @apply relative inline-grid w-8 shrink-0 place-items-center sm:w-10;
+    aspect-ratio: 10/11;
+  }
+  .ball-badge {
+    @apply inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-full border font-bold transition-shadow sm:h-9 sm:min-w-9;
+  }
+  .stats {
+    @apply w-full border-collapse text-right text-[13px] sm:text-sm;
+  }
+  .stats th, .stats td {
+    @apply border-t border-line px-1 py-3 font-medium;
+  }
+  .stats th:first-child {
+    @apply w-full pl-4 text-left font-semibold wrap-anywhere sm:pl-5;
+  }
+  .stats tr > :last-child {
+    @apply pr-4 sm:pr-5;
+  }
+  .stats thead th {
+    @apply bg-elevated/70 py-2 text-[11px] font-semibold tracking-wide text-muted uppercase;
+  }
+  .stats td {
+    @apply min-w-8 whitespace-nowrap text-slate-300;
+  }
+  .stats td:last-child { min-width: 74px; }
+  .stats tbody td:nth-child(2) { @apply font-bold text-white; }
+  @media (min-width: 1024px) {
+    .match-layout {
+      grid-template-columns: minmax(0, 1.86fr) minmax(360px, 1fr);
+      grid-template-rows: auto auto 1fr;
+      gap: 20px 24px;
+    }
+    .match-stats {
+      grid-column: 2;
+      grid-row: 1 / span 3;
+      position: sticky;
+      top: 94px;
+    }
+  }
+  @media (max-width: 639px) {
+    .stadium {
+      background-image: linear-gradient(90deg, #111c30 0%, #111c30e0 34%, #111c3033 100%),
+        linear-gradient(#111b30 35%, transparent 56%, #080d1833), url("/stadium.svg");
+      background-size: cover, cover, auto 160px;
+      background-color: #111b30;
+    }
+    .score-metrics { text-shadow: 0 1px 4px #080d18; }
+  }
+  @media (max-width: 359px) {
+    .stats th:first-child { padding-left: 12px; }
+    .stats td, .stats tbody th { font-size: 12px; }
+    .stats td { min-width: 26px; }
+    .stats td:last-child { min-width: 60px; }
+    .ball-badge { min-width: 28px; height: 28px; }
+    .score-metrics > div { padding-inline: 7px; }
+    .score-metrics > div:first-child { padding-left: 0; }
+    .team-shield { width: 27px; }
+  }
 }

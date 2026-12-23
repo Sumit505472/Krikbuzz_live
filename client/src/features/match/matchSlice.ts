@@ -2,6 +2,9 @@ import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import type { Ball, MatchInfo, MatchSnapshot, Player, Score, Team } from "../../services/contracts";
 
 export interface CachedScore {
+  cachedAt?: number;
+  battingTeamId?: string;
+  chaseTarget?: number | null;
   match: MatchInfo;
   matchRunId: string;
   innings: number;
@@ -10,6 +13,7 @@ export interface CachedScore {
 }
 
 export interface MatchState {
+  cachedAt?: number;
   match: MatchInfo | null;
   matchRunId: string | null;
   innings: number | null;
@@ -70,7 +74,12 @@ const matchSlice = createSlice({
   reducers: {
     resetMatch: () => initialState,
     showCachedScore(state, { payload }: PayloadAction<CachedScore>) {
-      if (state.initialization === "idle") return { ...initialState, ...payload, initialization: "cached" };
+      if (state.initialization !== "idle") return;
+      const { battingTeamId, ...saved } = payload;
+      const teams = [saved.match.teamA, saved.match.teamB];
+      const battingTeam = teams.find((team) => team.id === battingTeamId) ?? null;
+      const bowlingTeam = battingTeam ? teams.find((team) => team.id !== battingTeamId) ?? null : null;
+      return { ...initialState, ...saved, battingTeam, bowlingTeam, initialization: "cached" };
     },
     initializeMatch(state, { payload }: PayloadAction<MatchSnapshot>) {
       if (state.match && state.match.id !== payload.match.id) return;

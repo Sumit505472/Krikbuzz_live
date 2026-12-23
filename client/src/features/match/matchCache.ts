@@ -13,6 +13,9 @@ export function loadScore(id: string): CachedScore | null {
         typeof value.matchRunId === "string" && value.matchRunId.length > 0 &&
         (value.innings === 1 || value.innings === 2) && count(value.lastProcessedSeq)) {
       return {
+        cachedAt: count(value.cachedAt) && value.cachedAt <= Date.now() ? value.cachedAt : undefined,
+        battingTeamId: typeof value.battingTeamId === "string" ? value.battingTeamId : undefined,
+        chaseTarget: value.innings === 2 && count(value.chaseTarget) && value.chaseTarget > 0 ? value.chaseTarget : null,
         match: value.match, score: value.score, matchRunId: value.matchRunId,
         innings: value.innings, lastProcessedSeq: value.lastProcessedSeq,
       };
@@ -40,6 +43,9 @@ export function saveScore(state: MatchState) {
   if (!matchRunId || !innings || !score) return clearScore(match.id);
   const { totalRuns, wickets, legalBalls, overs, runRate } = score;
   const value: CachedScore = {
+    cachedAt: Date.now(),
+    battingTeamId: state.battingTeam?.id,
+    chaseTarget: state.chaseTarget,
     match: {
       id: match.id, status: match.status, oversPerInnings: match.oversPerInnings,
       teamA: publicTeam(match.teamA), teamB: publicTeam(match.teamB),
