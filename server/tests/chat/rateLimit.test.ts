@@ -9,6 +9,20 @@ import { consumeChatAttempt } from "../../src/middleware/chatRateLimit.middlewar
 import { publisher } from "../../src/realtime/publisher.js";
 import type { ChatEvent } from "../../src/validators/chat.validator.js";
 
+async function redisTimeUs() {
+  const [seconds, micros] = await redisClient.time();
+  return Number(seconds) * 1_000_000 + Number(micros);
+}
+
+function expectRetryAfter(header: string, oldestUs: number, beforeUs: number, afterUs: number) {
+  // The Lua script reads Redis TIME between these samples. The request may
+  // cross a whole-second boundary while other suites are running.
+  const remainingSeconds = (now: number) => Math.ceil((oldestUs + 10_000_000 - now) / 1_000_000);
+  expect(header).toMatch(/^[1-9]\d*$/);
+  expect(Number(header)).toBeGreaterThanOrEqual(remainingSeconds(afterUs));
+  expect(Number(header)).toBeLessThanOrEqual(remainingSeconds(beforeUs));
+}
+
 describe("distributed rolling chat limit", () => {
   it("allows five, denies the sixth across matches, and leaves other users independent", async () => {
     const f = await chatFixture(2);
@@ -20,10 +34,11 @@ describe("distributed rolling chat limit", () => {
     const key = rateKey(f.fans[0].id);
     const expiry = await redisClient.pexpiretime(key);
     const members = await redisClient.zrange(key, 0, -1, "WITHSCORES");
+    const before = await redisTimeUs();
     const response = await request(app).post(other.url).set("Authorization", f.auth()).send({ text: "Next" }).expect(429);
+    expectRetryAfter(response.headers["retry-after"], Number(members[1]), before, await redisTimeUs());
     expect(response.body.code).toBe("CHAT_RATE_LIMITED");
     expect(response.headers["ratelimit-remaining"]).toBe("0");
-    expect(response.headers["retry-after"]).toBe("10");
     expect(await redisClient.pexpiretime(key)).toBe(expiry);
     expect(await redisClient.zrange(key, 0, -1, "WITHSCORES")).toEqual(members);
     expect(generateContent).toHaveBeenCalledTimes(5);
@@ -45,12 +60,13 @@ describe("distributed rolling chat limit", () => {
   it("uses the oldest surviving score for Retry-After and removes only expired entries", async () => {
     const f = await chatFixture();
     const key = rateKey(f.fans[0].id);
-    const [sec, us] = await redisClient.time();
-    const now = Number(sec) * 1_000_000 + Number(us);
-    await redisClient.zadd(key, now - 11_000_000, "old", now - 7_100_000, "first");
+    const now = await redisTimeUs();
+    const first = now - 7_100_000;
+    await redisClient.zadd(key, now - 11_000_000, "old", first, "first");
     for (let n = 0; n < 4; n++) await redisClient.zadd(key, now, String(n));
+    const before = await redisTimeUs();
     const response = await f.post("Soon").expect(429);
-    expect(response.headers["retry-after"]).toBe("3");
+    expectRetryAfter(response.headers["retry-after"], first, before, await redisTimeUs());
     expect(await redisClient.zcard(key)).toBe(5);
     expect(await redisClient.zscore(key, "old")).toBeNull();
     expect(generateContent).not.toHaveBeenCalled();

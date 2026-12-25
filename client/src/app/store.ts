@@ -1,13 +1,14 @@
 import { combineReducers, configureStore, type Middleware } from "@reduxjs/toolkit";
 import auth, { logout, setCredentials } from "../features/auth/authSlice";
 import leaderboard from "../features/predictions/leaderboardSlice";
+import chat from "../features/chat/chatSlice";
 import connection from "../features/connection/connectionSlice";
 import match from "../features/match/matchSlice";
 import { websocketMiddleware } from "../middleware/websocketMiddleware";
 import { baseApi } from "../services/baseApi";
 
 const reducer = combineReducers({
-  auth, match, connection, leaderboard,
+  auth, match, connection, leaderboard, chat,
   [baseApi.reducerPath]: baseApi.reducer,
 });
 

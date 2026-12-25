@@ -64,6 +64,44 @@
   .panel {
     @apply min-w-0 rounded-2xl border border-line bg-panel shadow-sm;
   }
+  .chat-view {
+    display: flex;
+    flex-direction: column;
+    height: var(--chat-height, 100dvh);
+  }
+  .chat-view main {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    padding-block: 0;
+  }
+  .chat-view .match-layout {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: auto minmax(0, 1fr);
+    row-gap: 10px;
+  }
+  .chat-view #match-panel {
+    height: 100%;
+    min-height: 0;
+  }
+  @media (max-width: 1023px) {
+    .chat-view main { padding-top: 45px; }
+    .chat-view .match-layout > :first-child { display: none; }
+    .chat-view #match-panel {
+      width: 100vw;
+      max-width: none;
+      margin-inline: calc(50% - 50vw);
+    }
+    .chat-view #match-panel > .panel { border-inline: 0; border-radius: 0; }
+  }
+  @media (min-width: 1024px) {
+    .chat-view { min-height: 700px; }
+    .chat-view main { padding-block: 16px; }
+    .chat-view .match-layout { grid-template-rows: auto auto minmax(0, 1fr); }
+    .chat-view .match-stats { max-height: 100%; overflow-y: auto; scrollbar-width: thin; }
+  }
   .panel-heading {
     @apply flex min-h-14 items-center gap-2.5 px-4 sm:min-h-15 sm:px-5;
   }
@@ -144,4 +182,11 @@
     .score-metrics > div:first-child { padding-left: 0; }
     .team-shield { width: 27px; }
   }
+}
+
+@media (min-width: 1024px) {
+  .chat-view .stadium { padding-block: 14px; }
+  .chat-view .teams, .chat-view .teams + div { margin-top: 10px; }
+  .chat-view .hero-score { font-size: 40px; }
+  .chat-view .score-metrics { display: none; }
 }

@@ -507,7 +507,7 @@ import "dotenv/config";
 import { GoogleGenAI } from "@google/genai";
 if (!process.env.GEMINI_API_KEY) throw new Error("Set GEMINI_API_KEY in server/.env");
 try {
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { timeout: 8000, retryOptions: { attempts: 1 } } });
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { timeout: 10000, retryOptions: { attempts: 1 } } });
   for await (const model of await ai.models.list()) console.log(model.name, model.supportedActions);
 } catch {
   console.error("Model listing failed. Check the key and network access.");
@@ -516,7 +516,10 @@ try {
 '@ | node --input-type=module
 ```
 
-`GEMINI_TIMEOUT_MS` defaults to 8000 and accepts 1 to 120000 milliseconds.
+`GEMINI_TIMEOUT_MS` sets the local time limit and defaults to 8000 milliseconds
+(range 1 to 120000). The SDK sends a separate server deadline of at least
+10 seconds because Gemini rejects shorter deadlines. The API still aborts
+the request at the configured local limit.
 Restart the API after editing the file. The SDK client is created on demand.
 Missing credentials leave history, matches and other endpoints available.
 Keep the key out of client environment variables, logs and source control.
@@ -664,6 +667,42 @@ innings, including the first innings during the chase. Authentication is held
 in memory only: refreshing the page requires signing in again. An expired
 session is cleared and prompts the fan to sign in again without interrupting
 the public match stream.
+
+### Fan Chat in the browser
+
+**Fan Chat** shares the scoreboard's WebSocket. Guests can read messages
+and use **Sign in to chat** without leaving the match. The desktop tab keeps
+the scoreboard and stats alongside chat. On smaller screens a compact score
+stays above the conversation and the composer follows the visible viewport.
+
+Enter sends a message. Shift+Enter adds a line to the draft. The composer
+converts line breaks to spaces before submission because the API rejects
+control characters. The limit is 500 Unicode code points after trimming.
+Only approved messages appear in the timeline. A failed attempt keeps the
+draft, and a 429 starts a countdown based on `Retry-After`. Nothing is
+automatically resubmitted. Drafts live in memory and disappear on reload.
+
+The first connection loads 30 public messages. **Load older messages**
+keeps the current row in place. Scroll up to pause automatic following and
+use **New messages** to jump back. The badge counts unseen messages from
+other fans. On reconnect the client fetches pages back through the last known
+timestamp, including ties, up to the 300-message display limit. It merges
+by saved ID in chronological order. This limit bounds browser memory even
+across long disconnects. Older rows remain in PostgreSQL. A new MatchRun
+keeps the same chat. Switching matches clears it.
+
+For a manual check, open the match in separate browser profiles, sign in
+as two fans and send a cricket comment. Both sessions should show it once.
+Take one profile offline in DevTools, send from the other, then reconnect.
+Check that the missed message appears once and the score and rankings update.
+Each real submission can consume Gemini quota. For quota-free tests run
+`npm test -- src/tests/chat.test.tsx` in `client` and
+`npm test -- tests/chat/rateLimit.test.ts` in `server`.
+
+[Desktop fan chat](docs/screenshots/fan-chat-desktop.png) ·
+[Mobile fan chat](docs/screenshots/fan-chat-mobile.png)
+
+### Predictions and leaderboard in the browser
 
 **Predictions** shows the next eligible over, the scoring rules, your rank
 and your prediction history. On desktop the prediction card also appears

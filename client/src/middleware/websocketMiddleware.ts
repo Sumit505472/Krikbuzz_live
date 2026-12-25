@@ -13,6 +13,8 @@ import { matchApi } from "../services/matchApi";
 import { isBall, isLeaderboardUpdate, isSnapshot, record } from "../services/validation";
 import type { LeaderboardUpdate } from "../services/leaderboardApi";
 import { standingsReceived } from "../features/predictions/leaderboardSlice";
+import { readChatEvent } from "../services/chatApi";
+import { messageReceived } from "../features/chat/chatSlice";
 
 export const connectToMatch = createAction<string>("socket/connect");
 export const disconnectFromMatch = createAction("socket/disconnect");
@@ -179,6 +181,11 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
       try {
         value = JSON.parse(data);
       } catch {
+        return;
+      }
+      if (record(value) && value.type === "chat_message") {
+        const message = readChatEvent(value, id);
+        if (message) dispatch(messageReceived({ message, mine: getState().auth.user?.id === message.user.id }));
         return;
       }
       if (isLeaderboardUpdate(value, id)) {

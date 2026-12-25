@@ -9,7 +9,9 @@ export function getGemini() {
 
   client ??= new GoogleGenAI({
     apiKey,
-    httpOptions: { timeout, retryOptions: { attempts: 1 } },
+    // The SDK also sends this as X-Server-Timeout. Gemini rejects values below
+    // ten seconds. The per-request abort signal still enforces our local timeout.
+    httpOptions: { timeout: Math.max(timeout, 10_000), retryOptions: { attempts: 1 } },
   });
   return { client, model, timeout };
 }

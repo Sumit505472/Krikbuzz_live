@@ -10,6 +10,8 @@ import { PersonalRankCard } from "../components/leaderboard/PersonalRankCard";
 import { PredictionCard } from "../components/predictions/PredictionCard";
 import { PredictionHistory } from "../components/predictions/PredictionHistory";
 import { AuthRequiredAction } from "../components/auth/AuthRequiredAction";
+import { ChatPanel } from "../components/chat/ChatPanel";
+import { useChatHistory } from "../features/chat/useChatHistory";
 import { usePredictions } from "../features/predictions/usePredictions";
 import { BattingTable } from "../components/match/BattingTable";
 import { BowlingTable } from "../components/match/BowlingTable";
@@ -29,6 +31,7 @@ export function MatchPage() {
   const [tab, setTab] = useState<Tab>("Live");
   const card = useLiveScorecard();
   const predictions = usePredictions();
+  useChatHistory();
   const run = `${match?.id}:${matchRunId}`;
 
   useEffect(() => {
@@ -39,6 +42,7 @@ export function MatchPage() {
   const unavailable = !match && (status === "ERROR" || status === "OFFLINE");
   return (
     <MatchLayout
+      chatOpen={tab === "Fan Chat" && !unavailable}
       scoreboard={match ? <LiveScoreboard first={card.first} /> : !unavailable && <LoadingSkeleton kind="score" />}
       tabs={!unavailable && <MatchTabs active={tab} onChange={setTab} />}
       showMobileSidebar={tab === "Live" || tab === "Predictions"}
@@ -70,7 +74,7 @@ export function MatchPage() {
     >
       {!unavailable && (
         <div role="tabpanel" aria-label={tab} id="match-panel" tabIndex={0} className="min-w-0">
-          {tab === "Leaderboard" || tab === "Predictions" ? (
+          {tab === "Fan Chat" ? <ChatPanel key={match?.id} /> : tab === "Leaderboard" || tab === "Predictions" ? (
             <div className="space-y-4 sm:space-y-5">
               <PersonalRankCard data={predictions} />
               {tab === "Leaderboard" ? <Leaderboard key={run} data={predictions} /> :

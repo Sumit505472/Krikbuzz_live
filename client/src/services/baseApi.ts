@@ -2,7 +2,7 @@ import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
 import { logout, requestAuthentication, type AuthState } from "../features/auth/authSlice";
 import { apiUrl } from "./config";
 
-const protectedEndpoints = new Set(["getMe", "simulate", "getMyPredictions", "getMyRank", "submitPrediction"]);
+const protectedEndpoints = new Set(["getMe", "simulate", "getMyPredictions", "getMyRank", "submitPrediction", "sendChat"]);
 export const authState = (state: unknown) => (state as { auth: AuthState }).auth;
 
 const request = fetchBaseQuery({

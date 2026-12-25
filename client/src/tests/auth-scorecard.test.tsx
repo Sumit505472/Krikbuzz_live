@@ -256,7 +256,8 @@ describe("detailed scorecard", () => {
     }
     vi.stubGlobal("WebSocket", MockSocket);
     fetchMock.mockImplementation(async (input) => {
-      const url = String(input);
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes("/chat?")) return Response.json({ messages: [], nextCursor: null, hasMore: false });
       if (url.includes("/auth/login")) return Response.json(credentials);
       if (url.includes("/scorecard")) return Response.json(inningsCard);
       return Response.json(snapshot());
