@@ -85,6 +85,22 @@ export class MatchRooms {
     for (const socket of room) this.sequences.get(socket)?.receiveChat(payload, bytes);
   }
 
+  broadcastCommentary(event: { matchId: string; seq: number }): void {
+    const room = this.rooms.get(event.matchId);
+    if (!room) return;
+    const payload = JSON.stringify(event);
+    const bytes = Buffer.byteLength(payload);
+    for (const socket of room) this.sequences.get(socket)?.receiveCommentary(payload, bytes);
+  }
+
+  broadcastSummary(event: { matchId: string }): void {
+    const room = this.rooms.get(event.matchId);
+    if (!room) return;
+    const payload = JSON.stringify(event);
+    const bytes = Buffer.byteLength(payload);
+    for (const socket of room) this.sequences.get(socket)?.receiveSummary(payload, bytes);
+  }
+
   reconcile(matchId: string, currentSeq: number): void {
     const room = this.rooms.get(matchId);
     if (!room) return;

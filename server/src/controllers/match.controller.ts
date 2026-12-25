@@ -12,6 +12,9 @@ import {
   replayQuerySchema,
   simulateBodySchema,
 } from "../validators/match.validator.js";
+import { matchAssistantBodySchema } from "../validators/matchAssistant.validator.js";
+import { askMatchAssistant, consumeAssistantAttempt } from "../services/matchAssistant.service.js";
+import { prisma } from "../config/prisma.js";
 
 function parseMatchId(params: unknown): string {
   const parsed = matchIdParamsSchema.safeParse(params);
@@ -70,4 +73,90 @@ export const simulateMatchController: RequestHandler = async (
   }
 
   response.status(200).json(await simulateMatchDelivery(matchId));
+};
+
+export const askMatchController: RequestHandler = async (
+  request,
+  response,
+): Promise<void> => {
+  const matchId = parseMatchId(request.params);
+  const body = matchAssistantBodySchema.safeParse(request.body);
+  if (!body.success) {
+    throw new AppError("Invalid question", 400);
+  }
+
+  const identity = request.user?.id ?? request.ip ?? "anonymous";
+  const limit = await consumeAssistantAttempt(identity);
+  response.set("RateLimit-Remaining", String(limit.remaining));
+  if (!limit.allowed) {
+    response.set("Retry-After", String(Math.ceil(limit.retryMs / 1000)));
+    throw new AppError("Too many match assistant questions. Please try again later.", 429, "AI_ASK_RATE_LIMITED");
+  }
+
+  response.status(200).json(await askMatchAssistant(matchId, body.data.question));
+};
+
+export const getMatchSummariesController: RequestHandler = async (
+  request,
+  response,
+): Promise<void> => {
+  const matchId = parseMatchId(request.params);
+  const match = await prisma.match.findUnique({ where: { id: matchId }, select: { id: true } });
+  if (!match) throw new AppError("Match not found", 404);
+  const summaries = await prisma.matchSummary.findMany({
+    where: { matchId },
+    orderBy: { createdAt: "asc" },
+  });
+  response.status(200).json({
+    matchId,
+    summaries: summaries.map((summary) => ({
+      id: summary.id,
+      matchId: summary.matchId,
+      inningsId: summary.inningsId,
+      type: summary.type,
+      status: summary.status,
+      source: summary.source,
+      headline: summary.headline,
+      overview: summary.overview,
+      keyHighlights: summary.keyHighlights,
+      turningPoints: summary.turningPoints,
+      conclusion: summary.conclusion,
+      statistics: summary.statistics,
+      model: summary.model,
+      asOfSequence: summary.asOfSequence,
+      createdAt: summary.createdAt,
+      updatedAt: summary.updatedAt,
+    })),
+  });
+};
+
+export const getInningsSummaryController: RequestHandler = async (
+  request,
+  response,
+): Promise<void> => {
+  const matchId = parseMatchId(request.params);
+  const inningsId = typeof request.params.inningsId === "string" ? request.params.inningsId : "";
+  if (!inningsId) throw new AppError("Invalid innings ID", 400);
+  const summary = await prisma.matchSummary.findFirst({
+    where: { matchId, inningsId },
+  });
+  if (!summary) throw new AppError("Innings summary not found", 404);
+  response.status(200).json({
+    id: summary.id,
+    matchId: summary.matchId,
+    inningsId: summary.inningsId,
+    type: summary.type,
+    status: summary.status,
+    source: summary.source,
+    headline: summary.headline,
+    overview: summary.overview,
+    keyHighlights: summary.keyHighlights,
+    turningPoints: summary.turningPoints,
+    conclusion: summary.conclusion,
+    statistics: summary.statistics,
+    model: summary.model,
+    asOfSequence: summary.asOfSequence,
+    createdAt: summary.createdAt,
+    updatedAt: summary.updatedAt,
+  });
 };

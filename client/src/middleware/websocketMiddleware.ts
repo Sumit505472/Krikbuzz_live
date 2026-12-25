@@ -5,12 +5,12 @@ import {
 } from "../features/connection/connectionSlice";
 import { clearScore, loadScore, saveScore } from "../features/match/matchCache";
 import {
-  initializeMatch, playersMayChange, rebaseMatch, receiveBall, refreshDetails, resetMatch, showCachedScore,
+  initializeMatch, playersMayChange, rebaseMatch, receiveBall, refreshDetails, resetMatch, showCachedScore, updateCommentary,
 } from "../features/match/matchSlice";
 import { matchSocketUrl } from "../services/config";
 import type { Ball } from "../services/contracts";
 import { matchApi } from "../services/matchApi";
-import { isBall, isLeaderboardUpdate, isSnapshot, record } from "../services/validation";
+import { isBall, isCommentaryUpdate, isLeaderboardUpdate, isSnapshot, isSummaryUpdate, record } from "../services/validation";
 import type { LeaderboardUpdate } from "../services/leaderboardApi";
 import { standingsReceived } from "../features/predictions/leaderboardSlice";
 import { readChatEvent } from "../services/chatApi";
@@ -186,6 +186,19 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
       if (record(value) && value.type === "chat_message") {
         const message = readChatEvent(value, id);
         if (message) dispatch(messageReceived({ message, mine: getState().auth.user?.id === message.user.id }));
+        return;
+      }
+      if (isCommentaryUpdate(value, id)) {
+        dispatch(updateCommentary({
+          matchId: value.matchId,
+          seq: value.seq,
+          commentary: value.commentary,
+          source: value.source,
+        }));
+        return;
+      }
+      if (isSummaryUpdate(value, id)) {
+        dispatch(matchApi.util.invalidateTags([{ type: "Summaries", id }]));
         return;
       }
       if (isLeaderboardUpdate(value, id)) {

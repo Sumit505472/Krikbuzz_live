@@ -70,4 +70,58 @@ export async function publishChatMessage(event: ChatEvent): Promise<void> {
   }
 }
 
+export async function publishCommentaryUpdate(
+    matchId: string,
+    matchRunId: string,
+    seq: number,
+    commentary: string,
+    source: "AI" | "DETERMINISTIC",
+  ): Promise<void> {
+    try {
+      await connectPublisher();
+      await withTimeout(
+        publisher.publish(matchChannel(matchId), JSON.stringify({
+          type: "commentary_update",
+          matchId,
+          matchRunId,
+          seq,
+          commentary,
+          source,
+        })),
+        TIMEOUT_MS,
+        "Commentary publication timed out",
+      );
+    } catch (error) {
+      const name = error instanceof Error ? error.name : "UnknownError";
+      console.error(`[REALTIME] Commentary publish failed match=${JSON.stringify(matchId)} seq=${seq} (${name})`);
+    }
+}
+
+export async function publishSummaryUpdate(
+  matchId: string,
+  summaryId: string,
+  type: "INNINGS_1" | "INNINGS_2" | "MATCH",
+  source: "AI" | "DETERMINISTIC",
+  status: "COMPLETED" | "FAILED",
+): Promise<void> {
+  try {
+    await connectPublisher();
+    await withTimeout(
+      publisher.publish(matchChannel(matchId), JSON.stringify({
+        type: "summary_update",
+        matchId,
+        summaryId,
+        summaryType: type,
+        source,
+        status,
+      })),
+      TIMEOUT_MS,
+      "Summary publication timed out",
+    );
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "UnknownError";
+    console.error(`[REALTIME] Summary publish failed match=${JSON.stringify(matchId)} (${name})`);
+  }
+}
+
 export const closePublisher = () => disconnectRedis(publisher);

@@ -48,6 +48,25 @@ export function isBall(value: unknown, id: string): value is Ball {
     typeof value.timestamp === "string" && Number.isFinite(Date.parse(value.timestamp));
 }
 
+export function isCommentaryUpdate(
+  value: unknown,
+  id: string,
+): value is { type: "commentary_update"; matchId: string; matchRunId: string; seq: number; commentary: string; source: "AI" | "DETERMINISTIC" } {
+  return record(value) && value.type === "commentary_update" && value.matchId === id &&
+    text(value.matchRunId) && positive(value.seq) && text(value.commentary) &&
+    (value.source === "AI" || value.source === "DETERMINISTIC");
+}
+
+export function isSummaryUpdate(
+  value: unknown,
+  id: string,
+): value is { type: "summary_update"; matchId: string; summaryId: string; summaryType: "INNINGS_1" | "INNINGS_2" | "MATCH"; source: "AI" | "DETERMINISTIC"; status: "COMPLETED" | "FAILED" } {
+  return record(value) && value.type === "summary_update" && value.matchId === id &&
+    text(value.summaryId) && ["INNINGS_1", "INNINGS_2", "MATCH"].includes(String(value.summaryType)) &&
+    (value.source === "AI" || value.source === "DETERMINISTIC") &&
+    (value.status === "COMPLETED" || value.status === "FAILED");
+}
+
 export function isSnapshot(value: unknown, id: string): value is MatchSnapshot {
   if (!record(value) || !isMatch(value.match, id) || !count(value.currentSeq)) return false;
   const seq = value.currentSeq;

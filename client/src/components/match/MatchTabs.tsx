@@ -2,7 +2,7 @@ import { useId, type KeyboardEvent } from "react";
 import { useAppSelector } from "../../app/hooks";
 import { selectUnread } from "../../features/chat/chatSelectors";
 
-const tabs = ["Live", "Fan Chat", "Predictions", "Leaderboard", "Commentary", "Match Info", "Scorecard"] as const;
+const tabs = ["Live", "Fan Chat", "Predictions", "Leaderboard", "Commentary", "Match Info", "Scorecard", "Assistant", "Summary"] as const;
 export type Tab = typeof tabs[number];
 
 export function MatchTabs({ active, onChange }: { active: Tab; onChange: (tab: Tab) => void }) {

@@ -5,10 +5,12 @@ interface JsonRequest {
   systemInstruction: string;
   contents: string;
   responseJsonSchema: Record<string, unknown>;
+  timeoutMs?: number;
 }
 
 export async function generateJson(request: JsonRequest): Promise<unknown> {
   const { client, model, timeout } = getGemini();
+  const timeoutMs = request.timeoutMs ?? timeout;
   const response = await withTimeout(
     client.models.generateContent({
       model,
@@ -18,10 +20,10 @@ export async function generateJson(request: JsonRequest): Promise<unknown> {
         responseMimeType: "application/json",
         responseJsonSchema: request.responseJsonSchema,
         automaticContinuation: false,
-        abortSignal: AbortSignal.timeout(timeout),
+        abortSignal: AbortSignal.timeout(timeoutMs),
       },
     }),
-    timeout,
+    timeoutMs,
     "Gemini request timed out",
   );
   if (response.candidates?.length !== 1 || response.candidates[0].finishReason !== "STOP") {

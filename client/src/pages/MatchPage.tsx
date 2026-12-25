@@ -23,6 +23,8 @@ import { Scorecard } from "../components/scorecard/Scorecard";
 import { selectMatch } from "../features/match/matchSelectors";
 import { useLiveScorecard } from "../features/match/useLiveScorecard";
 import { connectToMatch, disconnectFromMatch } from "../middleware/websocketMiddleware";
+import { MatchAssistant } from "../components/assistant/MatchAssistant";
+import { MatchSummaryPanel } from "../components/summary/MatchSummary";
 
 export function MatchPage() {
   const dispatch = useAppDispatch();
@@ -86,7 +88,9 @@ export function MatchPage() {
                   </section>
                 )}
             </div>
-          ) : tab === "Scorecard" ? <Scorecard key={run} card={card.data}
+          ) : tab === "Assistant" ? <MatchAssistant key={match?.id} matchId={match?.id ?? "demo"} /> :
+            tab === "Summary" ? <MatchSummaryPanel matchId={match?.id ?? "demo"} /> :
+            tab === "Scorecard" ? <Scorecard key={run} card={card.data}
             activeInnings={innings} activeBatters={[striker?.id, nonStriker?.id].filter((id): id is string => !!id)}
             activeBowlerId={currentBowler?.id ?? null} loading={card.loading}
             failed={card.failed} onRetry={card.retry} /> : tab === "Match Info" ? <MatchInfo card={card} /> : (

@@ -10,6 +10,42 @@ export interface Credentials {
   user: User;
 }
 
+export interface MatchAssistantEvidence {
+  label: string;
+  value: string;
+  type?: "MATCH_STAT" | "PLAYER_STAT";
+}
+
+export interface MatchAssistantAnswer {
+  answer: string;
+  category: string;
+  source: "AI" | "DETERMINISTIC";
+  matchId: string;
+  asOfSequence: number;
+  evidence: MatchAssistantEvidence[];
+  isAnalysis: boolean;
+  cached: boolean;
+}
+
+export interface MatchSummaryRecord {
+  id: string;
+  matchId: string;
+  inningsId: string | null;
+  type: "INNINGS_1" | "INNINGS_2" | "MATCH";
+  status: "PENDING" | "PROCESSING" | "COMPLETED" | "FAILED";
+  source: "DETERMINISTIC" | "AI";
+  headline: string | null;
+  overview: string | null;
+  keyHighlights: Array<{ title: string; description: string }>;
+  turningPoints: Array<{ eventId: string; description: string }>;
+  conclusion: string | null;
+  statistics: Record<string, unknown>;
+  model: string | null;
+  asOfSequence: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Team {
   id: string;
   name: string;
@@ -49,6 +85,9 @@ export interface Ball {
   dismissedPlayer: Player | null;
   score: Score;
   commentary: string | null;
+  commentaryStatus?: "PENDING" | "GENERATING" | "GENERATED" | "FAILED";
+  commentarySource?: "DETERMINISTIC" | "AI";
+  commentaryModel?: string | null;
   timestamp: string;
 }
 

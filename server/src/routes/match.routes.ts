@@ -8,6 +8,9 @@ import {
   getMatchScorecardController,
   listMatchesController,
   simulateMatchController,
+  askMatchController,
+  getMatchSummariesController,
+  getInningsSummaryController,
 } from "../controllers/match.controller.js";
 import { predictionRouter } from "./prediction.routes.js";
 import { chatRouter } from "./chat.routes.js";
@@ -28,4 +31,8 @@ matchRouter.post(
   authorize(UserRole.ADMIN),
   simulateMatchController,
 );
+matchRouter.post("/:id/ai/ask", askMatchController);
+matchRouter.post("/:id/ask", askMatchController);
+matchRouter.get("/:id/summaries", getMatchSummariesController);
+matchRouter.get("/:id/innings/:inningsId/summary", getInningsSummaryController);
 matchRouter.get("/:id", getMatchController);

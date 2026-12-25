@@ -5,6 +5,7 @@ import {
 } from "../cricket/rules.js";
 
 export const deliverySelect = {
+  id: true,
   matchId: true,
   seq: true,
   deliveryNumber: true,
@@ -20,6 +21,10 @@ export const deliverySelect = {
   wicketsAfter: true,
   legalBallsAfter: true,
   commentary: true,
+  commentaryStatus: true,
+  commentarySource: true,
+  commentaryModel: true,
+  commentaryUpdatedAt: true,
   createdAt: true,
   batter: {
     select: { id: true, name: true },
@@ -74,6 +79,9 @@ export function serializeDelivery(ball: DeliveryRecord) {
       runRate: calculateRunRate(ball.scoreAfter, ball.legalBallsAfter),
     },
     commentary: ball.commentary,
+    commentaryStatus: ball.commentaryStatus,
+    commentarySource: ball.commentarySource,
+    commentaryModel: ball.commentaryModel,
     timestamp: ball.createdAt.toISOString(),
   };
 }

@@ -2,7 +2,7 @@ import { createApi, fetchBaseQuery } from "@reduxjs/toolkit/query/react";
 import { logout, requestAuthentication, type AuthState } from "../features/auth/authSlice";
 import { apiUrl } from "./config";
 
-const protectedEndpoints = new Set(["getMe", "simulate", "getMyPredictions", "getMyRank", "submitPrediction", "sendChat"]);
+const protectedEndpoints = new Set(["getMe", "simulate", "getMyPredictions", "getMyRank", "submitPrediction", "sendChat", "askMatch"]);
 export const authState = (state: unknown) => (state as { auth: AuthState }).auth;
 
 const request = fetchBaseQuery({
@@ -17,6 +17,7 @@ const request = fetchBaseQuery({
 
 export const baseApi = createApi({
   reducerPath: "api",
+  tagTypes: ["Summaries"],
   async baseQuery(args: Parameters<typeof request>[0], api, options) {
     const session = authState(api.getState()).session;
     const result = await request(args, api, options);

@@ -35,6 +35,9 @@ const ballSchema = z.strictObject({
     runRate: z.number().nonnegative(),
   }),
   commentary: z.string().nullable(),
+  commentaryStatus: z.enum(["PENDING", "GENERATING", "GENERATED", "FAILED"]),
+  commentarySource: z.enum(["DETERMINISTIC", "AI"]),
+  commentaryModel: z.string().nullable(),
   timestamp: z.iso.datetime(),
 }) satisfies z.ZodType<SerializedDelivery>;
 
@@ -55,13 +58,39 @@ const leaderboardSchema = z.strictObject({
   })).max(LIVE_LEADERBOARD_SIZE),
 }) satisfies z.ZodType<LeaderboardUpdate>;
 
-const matchEventSchema = z.discriminatedUnion("type", [ballSchema, leaderboardSchema, chatEventSchema]);
+export const commentaryUpdateSchema = z.strictObject({
+  type: z.literal("commentary_update"),
+  matchId: z.string().min(1),
+  matchRunId: z.string().min(1),
+  seq: z.int().positive(),
+  commentary: z.string().trim().min(1).max(500),
+  source: z.enum(["AI", "DETERMINISTIC"]),
+});
+export type CommentaryUpdate = z.infer<typeof commentaryUpdateSchema>;
+export const summaryUpdateSchema = z.strictObject({
+  type: z.literal("summary_update"),
+  matchId: z.string().min(1),
+  summaryId: z.string().min(1),
+  summaryType: z.enum(["INNINGS_1", "INNINGS_2", "MATCH"]),
+  source: z.enum(["AI", "DETERMINISTIC"]),
+  status: z.enum(["COMPLETED", "FAILED"]),
+});
+export type SummaryUpdate = z.infer<typeof summaryUpdateSchema>;
+const matchEventSchema = z.discriminatedUnion("type", [
+  ballSchema,
+  leaderboardSchema,
+  chatEventSchema,
+  commentaryUpdateSchema,
+  summaryUpdateSchema,
+]);
 
 export async function subscribeToDeliveries(
   onDelivery: (event: SerializedDelivery) => void,
   onResubscribed?: () => void,
   onLeaderboard?: (event: LeaderboardUpdate) => void,
   onChat?: (event: ChatEvent) => void,
+  onCommentary?: (event: CommentaryUpdate) => void,
+  onSummary?: (event: SummaryUpdate) => void,
 ) {
   const client = createRedisClient({
     retryStrategy: reconnectDelay,
@@ -88,7 +117,9 @@ export async function subscribeToDeliveries(
     }
     if (parsed.data.type === "ball") onDelivery(parsed.data);
     else if (parsed.data.type === "leaderboard_update") onLeaderboard?.(parsed.data);
-    else onChat?.(parsed.data);
+    else if (parsed.data.type === "chat_message") onChat?.(parsed.data);
+    else if (parsed.data.type === "commentary_update") onCommentary?.(parsed.data);
+    else onSummary?.(parsed.data);
   });
 
   const subscribe = async () => {

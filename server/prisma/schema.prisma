@@ -47,8 +47,40 @@ enum ExtraType {
 
 enum CommentaryStatus {
   PENDING
+  GENERATING
   GENERATED
   FAILED
+}
+
+enum CommentarySource {
+  DETERMINISTIC
+  AI
+}
+
+enum CommentaryOutboxStatus {
+  PENDING
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum SummaryType {
+  INNINGS_1
+  INNINGS_2
+  MATCH
+}
+
+enum SummaryStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum SummarySource {
+  DETERMINISTIC
+  AI
 }
 
 enum PredictionBucket {
@@ -113,6 +145,9 @@ model Match {
   matchRuns       MatchRun[]
   balls           Ball[]
   chatMessages    ChatMessage[]
+  commentaryOutboxes CommentaryOutbox[]
+  matchSummaries  MatchSummary[]
+  summaryOutboxes SummaryOutbox[]
 
   @@index([status])
   @@index([teamAId])
@@ -161,6 +196,8 @@ model Innings {
   nonStriker      Player?       @relation("InningsNonStriker", fields: [nonStrikerId], references: [id], onDelete: Restrict)
   bowler          Player?       @relation("InningsBowler", fields: [bowlerId], references: [id], onDelete: Restrict)
   overs           Over[]
+  matchSummaries  MatchSummary[]
+  summaryOutboxes SummaryOutbox[]
 
   @@unique([matchRunId, inningsNumber])
   @@unique([id, matchId])
@@ -207,6 +244,10 @@ model Ball {
   legalBallsAfter   Int
   commentary        String?
   commentaryStatus  CommentaryStatus @default(PENDING)
+  commentarySource  CommentarySource @default(DETERMINISTIC)
+  commentaryModel   String?
+  commentaryUpdatedAt DateTime?
+  commentaryOutbox  CommentaryOutbox?
   createdAt         DateTime         @default(now())
   match             Match            @relation(fields: [matchId], references: [id], onDelete: Restrict)
   over              Over             @relation(fields: [overId, matchId], references: [id, matchId], onDelete: Restrict)
@@ -221,6 +262,70 @@ model Ball {
   @@index([nonStrikerId])
   @@index([bowlerId, matchId])
   @@index([dismissedPlayerId])
+}
+
+model CommentaryOutbox {
+  id          String                 @id @default(cuid())
+  ballId      String                 @unique
+  matchId     String
+  seq         Int
+  status      CommentaryOutboxStatus @default(PENDING)
+  attempts    Int                    @default(0)
+  availableAt DateTime               @default(now())
+  lastError   String?
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+  ball        Ball                   @relation(fields: [ballId], references: [id], onDelete: Cascade)
+  match       Match                  @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, seq])
+  @@index([status, availableAt])
+}
+
+model MatchSummary {
+  id            String        @id @default(cuid())
+  matchId       String
+  inningsId     String?
+  type          SummaryType
+  status        SummaryStatus @default(PENDING)
+  source        SummarySource @default(DETERMINISTIC)
+  headline      String?
+  overview      String?
+  keyHighlights Json          @default("[]")
+  turningPoints Json          @default("[]")
+  conclusion    String?
+  statistics    Json          @default("{}")
+  model         String?
+  asOfSequence  Int
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  match         Match         @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  innings       Innings?      @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+  outbox        SummaryOutbox?
+
+  @@unique([matchId, type, inningsId])
+  @@index([matchId, status])
+  @@index([matchId, createdAt])
+}
+
+model SummaryOutbox {
+  id         String                 @id @default(cuid())
+  summaryId  String                 @unique
+  matchId    String
+  inningsId  String?
+  type       SummaryType
+  status     CommentaryOutboxStatus @default(PENDING)
+  attempts   Int                    @default(0)
+  availableAt DateTime              @default(now())
+  lastError  String?
+  createdAt  DateTime               @default(now())
+  updatedAt  DateTime               @updatedAt
+  summary    MatchSummary           @relation(fields: [summaryId], references: [id], onDelete: Cascade)
+  match      Match                  @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  innings    Innings?               @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, type, inningsId])
+  @@index([status, availableAt])
 }
 
 model Prediction {

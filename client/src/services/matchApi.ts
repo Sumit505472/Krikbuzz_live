@@ -1,5 +1,5 @@
 import { baseApi } from "./baseApi";
-import type { Ball, MatchSnapshot, MatchSummary, Scorecard } from "./contracts";
+import type { Ball, MatchAssistantAnswer, MatchSnapshot, MatchSummary, MatchSummaryRecord, Scorecard } from "./contracts";
 
 const matchPath = (id: string) => `matches/${encodeURIComponent(id)}`;
 
@@ -20,9 +20,20 @@ export const matchApi = baseApi.injectEndpoints({
     simulate: build.mutation<Ball, string>({
       query: (id) => ({ url: `${matchPath(id)}/simulate`, method: "POST" }),
     }),
+    askMatch: build.mutation<MatchAssistantAnswer, { matchId: string; question: string }>({
+      query: ({ matchId, question }) => ({
+        url: `${matchPath(matchId)}/ai/ask`,
+        method: "POST",
+        body: { question },
+      }),
+    }),
+    getSummaries: build.query<{ matchId: string; summaries: MatchSummaryRecord[] }, string>({
+      query: (id) => `${matchPath(id)}/summaries`,
+      providesTags: (_result, _error, id) => [{ type: "Summaries", id }],
+    }),
   }),
 });
 
 export const {
-  useGetMatchesQuery, useGetMatchQuery, useGetBallsQuery, useGetScorecardQuery, useSimulateMutation,
+  useGetMatchesQuery, useGetMatchQuery, useGetBallsQuery, useGetScorecardQuery, useSimulateMutation, useAskMatchMutation, useGetSummariesQuery,
 } = matchApi;

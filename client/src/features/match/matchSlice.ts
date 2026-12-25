@@ -118,10 +118,14 @@ const matchSlice = createSlice({
       if (state.recentDeliveries.length > 200) state.recentDeliveries.shift();
       state.lastProcessedSeq = ball.seq;
     },
-    updateCommentary(state, { payload }: PayloadAction<{ matchId: string; seq: number; commentary: string }>) {
+    updateCommentary(state, { payload }: PayloadAction<{ matchId: string; seq: number; commentary: string; source?: "AI" | "DETERMINISTIC" }>) {
       if (state.match?.id !== payload.matchId) return;
       const ball = state.recentDeliveries.find((item) => item.seq === payload.seq);
-      if (ball) ball.commentary = payload.commentary;
+      if (ball) {
+        ball.commentary = payload.commentary;
+        ball.commentarySource = payload.source ?? "AI";
+        ball.commentaryStatus = "GENERATED";
+      }
     },
   },
 });

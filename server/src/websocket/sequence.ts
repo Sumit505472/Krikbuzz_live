@@ -16,6 +16,10 @@ export class DeliverySequence implements ConnectionMetadata {
   private pendingLeaderboard?: LeaderboardFrame;
   private readonly pendingChat: { payload: string; bytes: number }[] = [];
   private chatBytes = 0;
+  private readonly pendingCommentary: { payload: string; bytes: number }[] = [];
+  private commentaryBytes = 0;
+  private readonly pendingSummary: { payload: string; bytes: number }[] = [];
+  private summaryBytes = 0;
   private readonly cancellation = new AbortController();
 
   constructor(
@@ -38,6 +42,10 @@ export class DeliverySequence implements ConnectionMetadata {
     this.pending.clear();
     this.pendingChat.length = 0;
     this.chatBytes = 0;
+    this.pendingCommentary.length = 0;
+    this.commentaryBytes = 0;
+    this.pendingSummary.length = 0;
+    this.summaryBytes = 0;
     this.pendingLeaderboard = undefined;
     this.pendingBytes = 0;
   }
@@ -120,6 +128,46 @@ export class DeliverySequence implements ConnectionMetadata {
       });
     } catch {
       console.warn("[WS] Chat write failed");
+    }
+  }
+
+  receiveCommentary(payload: string, bytes: number): void {
+    if (!this.open) return;
+    if (this.mode === "REPLAYING") {
+      if (this.pendingCommentary.length < this.limits.maxPendingEvents &&
+          this.commentaryBytes + bytes <= this.limits.maxPendingBytes) {
+        this.pendingCommentary.push({ payload, bytes });
+        this.commentaryBytes += bytes;
+      }
+      return;
+    }
+    if (this.socket.bufferedAmount + bytes > this.limits.maxBufferedBytes) return;
+    try {
+      this.socket.send(payload, (error) => {
+        if (error) console.warn("[WS] Commentary write failed");
+      });
+    } catch {
+      console.warn("[WS] Commentary write failed");
+    }
+  }
+
+  receiveSummary(payload: string, bytes: number): void {
+    if (!this.open) return;
+    if (this.mode === "REPLAYING") {
+      if (this.pendingSummary.length < this.limits.maxPendingEvents &&
+          this.summaryBytes + bytes <= this.limits.maxPendingBytes) {
+        this.pendingSummary.push({ payload, bytes });
+        this.summaryBytes += bytes;
+      }
+      return;
+    }
+    if (this.socket.bufferedAmount + bytes > this.limits.maxBufferedBytes) return;
+    try {
+      this.socket.send(payload, (error) => {
+        if (error) console.warn("[WS] Summary write failed");
+      });
+    } catch {
+      console.warn("[WS] Summary write failed");
     }
   }
 
@@ -220,6 +268,12 @@ export class DeliverySequence implements ConnectionMetadata {
         for (const frame of this.pendingChat) this.receiveChat(frame.payload, frame.bytes);
         this.pendingChat.length = 0;
         this.chatBytes = 0;
+        for (const frame of this.pendingCommentary) this.receiveCommentary(frame.payload, frame.bytes);
+        this.pendingCommentary.length = 0;
+        this.commentaryBytes = 0;
+        for (const frame of this.pendingSummary) this.receiveSummary(frame.payload, frame.bytes);
+        this.pendingSummary.length = 0;
+        this.summaryBytes = 0;
       }
     } catch (error) {
       if (!this.open) return;
