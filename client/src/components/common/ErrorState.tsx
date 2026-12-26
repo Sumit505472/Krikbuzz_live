@@ -15,9 +15,11 @@ export function RetryButton({ onRetry }: { onRetry: () => void }) {
 export function ErrorState() {
   const dispatch = useAppDispatch();
   const { status, error } = useAppSelector((state) => state.connection);
+  const { match, savedSeq, lastProcessedSeq, cachedAt } = useAppSelector(state => state.match);
   const offline = status === "OFFLINE";
+  const syncing = status === "SYNCING" && !!cachedAt;
   const failed = status === "ERROR";
-  if (!offline && !failed && !error && status !== "RECONNECTING") return null;
+  if (!syncing && !offline && !failed && !error && status !== "RECONNECTING") return null;
   const Icon = offline ? WifiOff : AlertCircle;
   return (
     <div className={`mb-5 flex flex-wrap items-center gap-3 rounded-2xl border px-4 py-3 sm:gap-4 ${failed
@@ -25,12 +27,17 @@ export function ErrorState() {
       <Icon aria-hidden="true" size={21} className="hidden sm:block" />
       <div className="min-w-36 flex-1 text-sm">
         <p role="alert" className="font-semibold">
-          {offline ? "Offline" : failed ? "Match unavailable" : status === "RECONNECTING" ? "Reconnecting" : "Update delayed"}
+          {offline && cachedAt && savedSeq === lastProcessedSeq ? "You're offline — showing the last saved scorecard." :
+            offline ? "Offline" : syncing ? "Reconnecting — synchronizing the saved scorecard" : failed ? "Match unavailable" : status === "RECONNECTING" ? "Reconnecting" : "Update delayed"}
         </p>
         <p className="mt-1 text-xs leading-5 text-slate-300 sm:text-sm">
-          {error ?? "Waiting for the connection to return."}
+          {offline && !match ? "Open this match online first to save its scorecard for offline use." :
+            offline ? "Offline mode · Reconnect to sign in, predict, chat or ask the assistant." :
+            syncing ? "Checking the latest score and missed deliveries." : error ?? "Waiting for the connection to return."}
         </p>
-        <span className="text-xs text-slate-300 sm:hidden"><UpdatedTime /></span>
+        <span className="text-xs text-slate-300">{cachedAt
+          ? <time dateTime={new Date(cachedAt).toISOString()}>Last saved {new Date(cachedAt).toLocaleString()}</time>
+          : <UpdatedTime />}</span>
       </div>
       <RetryButton onRetry={() => dispatch(reconnectToMatch())} />
     </div>

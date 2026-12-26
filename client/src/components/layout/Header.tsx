@@ -1,3 +1,4 @@
+import { useInstall } from "../../pwa/useInstall";
 import { Menu } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useAppDispatch, useAppSelector } from "../../app/hooks";
@@ -8,6 +9,8 @@ import { selectMatch } from "../../features/match/matchSelectors";
 import { ConnectionIndicator } from "../common/ConnectionIndicator";
 
 export function Header({ compact }: { compact: boolean }) {
+  const { install, available } = useInstall();
+  const offline = useAppSelector(state => ["OFFLINE", "RECONNECTING", "ERROR"].includes(state.connection.status));
   const dispatch = useAppDispatch();
   const { user, authMessage } = useAppSelector((state) => state.auth);
   const { score, battingTeam, innings } = useAppSelector(selectMatch);
@@ -48,16 +51,18 @@ export function Header({ compact }: { compact: boolean }) {
         </div>
         <div className="flex shrink-0 items-center gap-1 sm:gap-4">
           <div className="hidden md:block"><ConnectionIndicator /></div>
+          {available && <button type="button" onClick={install} className="hidden min-h-11 text-sm font-semibold text-primary md:block">Install app</button>}
           {user ? <UserMenu /> : <>
-            <button type="button" onClick={() => openAuth("login")}
-              className="min-h-10 rounded-xl border border-line px-2.5 text-xs font-semibold text-slate-100 transition hover:bg-elevated sm:px-4 sm:text-sm">Sign in</button>
-            <button type="button" onClick={() => openAuth("signup")}
-              className="hidden min-h-10 rounded-xl bg-primary px-4 text-sm font-bold text-slate-950 transition hover:bg-green-400 md:inline-flex md:items-center">Create account</button>
+            <button type="button" disabled={offline} onClick={() => openAuth("login")}
+              className="disabled:cursor-not-allowed disabled:opacity-60 min-h-10 rounded-xl border border-line px-2.5 text-xs font-semibold text-slate-100 transition hover:bg-elevated sm:px-4 sm:text-sm">Sign in</button>
+            <button type="button" disabled={offline} onClick={() => openAuth("signup")}
+              className="disabled:cursor-not-allowed disabled:opacity-60 hidden min-h-10 rounded-xl bg-primary px-4 text-sm font-bold text-slate-950 transition hover:bg-green-400 md:inline-flex md:items-center">Create account</button>
           </>}
           <button popoverTarget="mobile-menu" className="grid size-10 place-items-center md:hidden" aria-label="Site menu"><Menu /></button>
           <div popover="auto" id="mobile-menu" className="more-list">
             <div className="flex items-center gap-2 px-4 py-3 text-sm"><ConnectionIndicator /></div>
-            {!user && <button onClick={event => { event.currentTarget.parentElement?.hidePopover(); openAuth("signup"); }}>Create account</button>}
+            {available && <button onClick={install}>Install app</button>}
+            {!user && <button disabled={offline} className="disabled:cursor-not-allowed disabled:opacity-60" onClick={event => { event.currentTarget.parentElement?.hidePopover(); openAuth("signup"); }}>Create account</button>}
             <button popoverTarget="mobile-menu" popoverTargetAction="hide" onClick={() => document.getElementById("match-panel")?.scrollIntoView()}>Match content</button>
           </div>
         </div>
@@ -73,7 +78,7 @@ export function Header({ compact }: { compact: boolean }) {
         </div>
       )}
     </header>
-    <AuthModal open={authOpen} mode={authMode} message={modalMessage} onClose={closeAuth}
+    <AuthModal open={authOpen && !offline} mode={authMode} message={modalMessage} onClose={closeAuth}
       onModeChange={setAuthMode} onSuccess={() => {
         const label = authMode === "login" ? "Signed in successfully." : "Your account is ready.";
         setSuccess(label);

@@ -1,3 +1,4 @@
+import type { SavedScorecard, Wicket } from "./scorecardStore";
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import type { Ball, MatchInfo, MatchSnapshot, Player, Score, Team } from "../../services/contracts";
 
@@ -13,6 +14,9 @@ export interface CachedScore {
 }
 
 export interface MatchState {
+  savedSeq?: number;
+  savedCard?: SavedScorecard["card"];
+  savedWickets?: Wicket[];
   cachedAt?: number;
   match: MatchInfo | null;
   matchRunId: string | null;
@@ -81,6 +85,24 @@ const matchSlice = createSlice({
       const bowlingTeam = battingTeam ? teams.find((team) => team.id !== battingTeamId) ?? null : null;
       return { ...initialState, ...saved, battingTeam, bowlingTeam, initialization: "cached" };
     },
+    restoreScorecard(state, { payload }: PayloadAction<SavedScorecard>) {
+      if (state.initialization === "ready" || (state.match && state.match.id !== payload.match.id)) return;
+      const { card, wickets, match, matchRunId, innings, lastProcessedSeq, cachedAt, requiredRunRate,
+        striker, nonStriker, currentBowler, recentDeliveries } = payload;
+      const { battingTeam, bowlingTeam, summary } = card.innings[innings - 1];
+      return { match, matchRunId, innings, lastProcessedSeq, cachedAt, requiredRunRate, striker, nonStriker,
+        currentBowler, recentDeliveries, battingTeam, bowlingTeam, score: summary, chaseTarget: summary.target,
+        savedSeq: lastProcessedSeq, savedCard: card, savedWickets: wickets, initialization: "cached" };
+    },
+    resumeScorecard(state) {
+      if (state.savedCard) state.initialization = "ready";
+    },
+    scorecardSaved(state, { payload }: PayloadAction<{ id: string; seq: number; run: string; time: number; wickets: Wicket[] }>) {
+      if (state.match?.id !== payload.id || state.matchRunId !== payload.run || state.lastProcessedSeq !== payload.seq) return;
+      state.cachedAt = payload.time;
+      state.savedSeq = payload.seq;
+      state.savedWickets = payload.wickets;
+    },
     initializeMatch(state, { payload }: PayloadAction<MatchSnapshot>) {
       if (state.match && state.match.id !== payload.match.id) return;
       if (state.initialization === "ready" && payload.currentSeq < state.lastProcessedSeq) return;
@@ -93,7 +115,12 @@ const matchSlice = createSlice({
     refreshDetails(state, { payload }: PayloadAction<MatchSnapshot>) {
       if (state.match?.id !== payload.match.id || payload.currentSeq !== state.lastProcessedSeq) return;
       const next = fromSnapshot(payload);
-      if (state.matchRunId === next.matchRunId) next.recentDeliveries = state.recentDeliveries;
+      if (state.matchRunId === next.matchRunId) {
+        next.recentDeliveries = state.recentDeliveries;
+        next.cachedAt = state.cachedAt;
+        next.savedSeq = state.savedSeq;
+        next.savedWickets = state.savedWickets;
+      }
       return next;
     },
     receiveBall(state, { payload: ball }: PayloadAction<Ball>) {
@@ -101,7 +128,13 @@ const matchSlice = createSlice({
           state.match?.id !== ball.matchId || ball.seq !== state.lastProcessedSeq + 1) return;
 
       const newRun = state.matchRunId !== ball.matchRunId;
-      if (newRun) state.recentDeliveries = [];
+      if (newRun) {
+        state.recentDeliveries = [];
+        delete state.savedSeq;
+        delete state.savedCard;
+        delete state.savedWickets;
+        delete state.cachedAt;
+      }
       if (newRun || state.innings !== ball.innings) {
         state.battingTeam = state.bowlingTeam = null;
         state.chaseTarget = null;
@@ -131,6 +164,6 @@ const matchSlice = createSlice({
 });
 
 export const {
-  resetMatch, showCachedScore, initializeMatch, rebaseMatch, refreshDetails, receiveBall, updateCommentary,
+  resetMatch, restoreScorecard, resumeScorecard, scorecardSaved, showCachedScore, initializeMatch, rebaseMatch, refreshDetails, receiveBall, updateCommentary,
 } = matchSlice.actions;
 export default matchSlice.reducer;

@@ -854,6 +854,90 @@ HTTPS pages use secure WebSockets. The production server must forward the
 `/ws` upgrade and `/api` requests. Vite exposes `VITE_*` values to browsers,
 so keep secrets in the backend environment.
 
+### Install Krikbuzz Live and read a scorecard offline
+
+Open the production site online once. Wait for **Connected** and for the
+player tables to load. The app fetches the full scorecard even if you stay on
+**Live**. Choose **Install app** in the desktop header or mobile site menu.
+Accept the browser prompt if offered. On iPhone or iPad, use Safari's
+**Share → Add to Home Screen**. Installation is optional. The action disappears
+in standalone mode.
+
+When offline, use **Scorecard** to switch between available innings, inspect
+batting, bowling, extras and fall of wickets, or use **Live** to read recent
+deliveries. The amber banner shows the save time and **Retry**. Reloading
+offline opens the saved scorecard. Signing in, sending messages, predictions
+and assistant questions require connectivity. No submissions are queued.
+
+#### Storage and updates
+
+- The production Workbox worker precaches the HTML, built JS and CSS including
+  split chunks, Inter font, stadium, icons and manifest under
+  `krikbuzz-shell-v1`. Only navigations to `/` or `/index.html` use the app
+  shell fallback. API requests use the network with `cache: no-store`.
+  The worker has no API, authentication, mutation or WebSocket cache routes.
+- IndexedDB database `krikbuzz-public` v1 has a `scorecards` store keyed by
+  `match.id` with a `saved` index on `cachedAt` (epoch milliseconds).
+  Each version 1 record holds the run ID, last processed sequence, teams,
+  active players, current innings, both available innings' tables and scores,
+  overs, legal balls, rates, extras, target, result, up to 20 wickets and
+  12 deliveries. A bounded public ball read fills missing wicket details.
+  The writer selects public fields and verifies the totals against Redux.
+  It validates on read too. A single transaction rejects older or duplicate
+  sequences and retains the four most recently saved matches, one run per match.
+- IndexedDB is optional for online play. If storage is denied or evicted,
+  only the smaller saved scoreboard may survive. A first visit without network
+  cannot install the shell. Private browsing, clearing site data or changing
+  origin or browser profile can remove access to the saved copy. Browser
+  support for native installation prompts varies.
+- New builds wait for **Refresh app** or for old tabs to close. **Dismiss**
+  keeps the current match open. Activation removes obsolete precache entries
+  and keeps IndexedDB intact. The Vite development server skips registration.
+
+#### Serve and check the production build
+
+Serve the entire `client/dist` at the HTTPS origin root. Localhost and
+loopback work for testing. Serve `/sw.js` and `/workbox-*.js` as JavaScript,
+`/manifest.webmanifest` as a web manifest and icons as images. Revalidate
+`/sw.js` and `/index.html` on each visit. Hashed assets can be immutable.
+Forward `/api` and WebSocket upgrades on `/ws` to the backend. Keep missing
+assets, API errors and worker requests out of SPA HTML rewrites.
+
+For local PowerShell testing with configured PostgreSQL, Redis and an existing
+demo match, run these blocks in separate terminals from the repository root.
+Keep the preview origin separate from the development server.
+
+```powershell
+$env:CLIENT_URL = "http://localhost:4173"
+npm --prefix server run dev
+```
+
+```powershell
+$env:AI_COMMENTARY_ENABLED = "false"
+$env:AI_SUMMARY_ENABLED = "false"
+npm --prefix server run dev:simulator
+```
+
+```powershell
+$env:VITE_API_URL = "http://localhost:5000/api"
+$env:VITE_WS_URL = "ws://localhost:5000/ws"
+npm --prefix client run build
+npm --prefix client run preview -- --port 4173 --strictPort
+```
+
+Open `http://localhost:4173/`. Check the active worker, Cache Storage and
+the saved sequence in DevTools → Application. Go offline before opening
+**Scorecard**, switch innings and reload. To check reopening, keep the
+browser or device offline across restart and use the same profile. Let the
+simulator advance, reconnect, then compare the new saved card to
+`GET /api/matches/demo/scorecard`. Check that one socket resumes at the
+saved cursor and the missed sequences arrive in order.
+
+[Install](docs/screenshots/pwa-install.png) · [Online](docs/screenshots/pwa-online.png) ·
+[Offline](docs/screenshots/pwa-offline.png) · [Refresh](docs/screenshots/pwa-refresh.png) ·
+[Reopen](docs/screenshots/pwa-reopened.png) · [Mobile](docs/screenshots/pwa-mobile.png) ·
+[Reconnecting](docs/screenshots/pwa-reconnecting.png) · [Synchronized](docs/screenshots/pwa-synchronized.png)
+
 ### Client synchronization
 
 RTK Query handles health, authentication, match requests, scorecards, REST
@@ -863,9 +947,11 @@ remains public; logout and authentication expiry do not disconnect its socket.
 The JWT is never persisted. A page refresh discards credentials and requires a
 new sign-in.
 
-1. On page load, the client can display a saved score while requesting
-   `GET /api/matches/demo`. It opens one native socket using the fresh
-   snapshot's `currentSeq`. A saved score never sets the opening cursor.
+1. On page load, the client checks for a validated IndexedDB scorecard.
+   With a complete card, it confirms reachability via `GET /api/matches/demo`
+   and opens one socket at the saved sequence. The server head is the replay
+   boundary. With only a partial localStorage score or no card, the client
+   starts from the fresh server snapshot's `currentSeq`.
 2. The match slice owns the live scoreboard. It accepts only the next ball,
    stores the supplied score and advances the cursor in the same action.
    It keeps up to 200 recent deliveries from the current run. A new run clears
@@ -882,7 +968,10 @@ new sign-in.
 5. The scoreboard remains visible offline. Unexpected disconnects and code
    1013 use exponential backoff with jitter capped at 30 seconds. Code 1008
    reloads an authoritative cursor once. A repeated rejection stops automatic
-   retries until the user retries manually. Switching matches or unmounting
+   retries until the user retries manually. Automatic reconnects stop after
+   eight retries. Saved-card recovery verifies the authoritative scorecard
+   against the replayed match and attempts persistence before showing
+   **Connected**. Switching matches or unmounting
    removes old socket handlers, browser listeners, network requests and timers.
 
 The live tables and **Scorecard** share an RTK Query request to

@@ -1,3 +1,4 @@
+import { loadScorecard, prepareSnapshot, saveScorecard } from "../features/match/scorecardStore";
 import { createAction, type Middleware, type ThunkDispatch, type UnknownAction } from "@reduxjs/toolkit";
 import type { RootState } from "../app/store";
 import {
@@ -5,10 +6,10 @@ import {
 } from "../features/connection/connectionSlice";
 import { clearScore, loadScore, saveScore } from "../features/match/matchCache";
 import {
-  initializeMatch, playersMayChange, rebaseMatch, receiveBall, refreshDetails, resetMatch, showCachedScore, updateCommentary,
+  scorecardSaved, restoreScorecard, resumeScorecard, initializeMatch, playersMayChange, rebaseMatch, receiveBall, refreshDetails, resetMatch, showCachedScore, updateCommentary,
 } from "../features/match/matchSlice";
 import { matchSocketUrl } from "../services/config";
-import type { Ball } from "../services/contracts";
+import type { Ball, MatchSnapshot } from "../services/contracts";
 import { matchApi } from "../services/matchApi";
 import { isBall, isCommentaryUpdate, isLeaderboardUpdate, isSnapshot, isSummaryUpdate, record } from "../services/validation";
 import type { LeaderboardUpdate } from "../services/leaderboardApi";
@@ -25,7 +26,7 @@ export function reconnectDelay(attempt: number) {
   return Math.min(30_000, Math.round(base * (0.8 + Math.random() * 0.4)));
 }
 
-type Dispatch = ThunkDispatch<RootState, unknown, UnknownAction>;
+type Dispatch = ThunkDispatch<RootState, undefined, UnknownAction>;
 
 export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispatch, getState }) => {
   // Per-store resources. Only this generation may apply network results.
@@ -35,11 +36,13 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
   let retry: ReturnType<typeof setTimeout> | undefined;
   let refresh: ReturnType<typeof setTimeout> | undefined;
   let request: { abort(): void } | undefined;
+  let savedRead: Promise<void> | undefined;
   let attempts = 0;
   let rebase = false;
   let rejectedCursor = false;
   let gapCursor: number | null = null;
   let target = 0;
+  let restoring = false;
   let checkingBoundary = false;
   let pendingBoard: LeaderboardUpdate | undefined;
 
@@ -72,6 +75,7 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
     stopTransport();
     if (!navigator.onLine) return offline();
     attempts++;
+    if (attempts > 8) return status("ERROR", "Unable to reconnect. Retry when the server is available.");
     status("RECONNECTING", message);
     retry = setTimeout(() => restart(), reconnectDelay(attempts));
   }
@@ -85,6 +89,26 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
     }).finally(() => {
       if (request === query) request = undefined;
     });
+  }
+
+  // Replay owns the cursor. Only reconcile tables at the same boundary as the socket.
+  async function synchronizeCard(id: string, data: MatchSnapshot, version: number) {
+    const query = dispatch(matchApi.endpoints.getScorecard.initiate(id, { subscribe: false, forceRefetch: true }));
+    request = query;
+    try {
+      const card = await query.unwrap();
+      if (version !== generation || cursor() !== data.currentSeq) return;
+      dispatch(refreshDetails(data));
+      const state = getState().match;
+      const saved = await prepareSnapshot(dispatch, state, card, state.savedWickets ?? []);
+      if (version !== generation || cursor() !== data.currentSeq) return;
+      if (!saved) throw new Error("Scorecard does not match the replay boundary");
+      if (state.savedSeq !== data.currentSeq && await saveScorecard(saved) && version === generation) {
+        dispatch(scorecardSaved({ id, seq: data.currentSeq, run: saved.matchRunId, time: saved.cachedAt, wickets: saved.wickets }));
+      }
+    } finally {
+      if (request === query) request = undefined;
+    }
   }
 
   // Coalesce player changes across rapid replay frames. Never move the cursor
@@ -104,16 +128,25 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
           status("SYNCING");
         } else {
           if (data.currentSeq === cursor()) {
-            dispatch(refreshDetails(data));
+            if (restoring && cursor() >= target) {
+              await synchronizeCard(id, data, version);
+              if (version !== generation) return;
+              if (cursor() !== data.currentSeq) return queueDetails(id, version);
+              restoring = false;
+              attempts = 0;
+            } else {
+              dispatch(refreshDetails(data));
+            }
             saveScore(getState().match);
-          } else if (checking) {
+          } else if (checking || restoring) {
             // Replay passed the requested boundary while its response was in flight.
             queueDetails(id, version);
           }
-          if (cursor() >= target) status("LIVE");
+          if (!restoring && cursor() >= target) status("LIVE");
         }
       } catch {
         if (version !== generation) return;
+        if (restoring) return scheduleRetry("Unable to synchronize the saved scorecard. Retrying.");
         status(checkingBoundary || cursor() < target ? "SYNCING" : "LIVE", "Unable to refresh match details. Retrying.");
         queueDetails(id, version, 3000);
       }
@@ -134,14 +167,14 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
     if (version !== generation || cursor() !== ball.seq) return;
     if (previous.matchRunId !== ball.matchRunId) pendingBoard = undefined;
     flushBoard();
-    attempts = 0;
+    if (!restoring) attempts = 0;
     rejectedCursor = false;
     gapCursor = null;
     dispatch(deliveryProcessed(Date.now()));
     const caughtUp = target > 0 && cursor() >= target;
     if (caughtUp) target = 0;
-    if (socket && !target && !checkingBoundary && getState().connection.status !== "LIVE") status("LIVE");
-    if (socket && !checkingBoundary && !target && (caughtUp || playersMayChange(ball) || ball.innings === 2 ||
+    if (socket && !restoring && !target && !checkingBoundary && getState().connection.status !== "LIVE") status("LIVE");
+    if (socket && !checkingBoundary && !target && (restoring || caughtUp || playersMayChange(ball) || ball.innings === 2 ||
         previous.matchRunId !== ball.matchRunId || previous.innings !== ball.innings)) {
       queueDetails(ball.matchId, version);
     }
@@ -232,6 +265,7 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
           status("ERROR", "The server rejected the refreshed score. Retry to reload the match.");
           return;
         }
+        restoring = false;
         rejectedCursor = rebase = true;
         target = 0;
         clearScore(id);
@@ -248,12 +282,26 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
     stopTransport();
     const version = generation;
     const id = selected;
-    const resuming = getState().match.initialization === "ready" && !rebase;
+    let resuming = getState().match.initialization === "ready" && !rebase;
+    const afterOffline = getState().connection.status === "OFFLINE";
     status(resuming || rebase ? "SYNCING" : "CONNECTING");
     // StrictMode may mount, clean up and mount again in the same turn.
     void Promise.resolve().then(async () => {
       if (version !== generation) return;
       try {
+        if (savedRead) await savedRead;
+        if (version !== generation) return;
+        const restored = !!getState().match.savedCard && !rebase;
+        if (restored || restoring || (afterOffline && resuming && getState().match.savedSeq !== undefined)) {
+          restoring = true;
+          status("SYNCING");
+          // Confirm reachability without jumping the replay cursor to the server head.
+          const head = await snapshot(id);
+          if (version !== generation) return;
+          if (restored) dispatch(resumeScorecard());
+          resuming = true;
+          target = Math.max(target, head.currentSeq);
+        }
         if (!resuming) {
           const data = await snapshot(id);
           if (version !== generation) return;
@@ -282,9 +330,10 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
   function disconnect() {
     stopTransport();
     selected = null;
+    savedRead = undefined;
     attempts = target = 0;
     gapCursor = null;
-    rebase = rejectedCursor = false;
+    restoring = rebase = rejectedCursor = false;
     window.removeEventListener("offline", offline);
     window.removeEventListener("online", online);
     dispatch(disconnected());
@@ -298,6 +347,13 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
       dispatch(resetMatch());
       const cached = loadScore(selected);
       if (cached) dispatch(showCachedScore(cached));
+      if (typeof indexedDB !== "undefined") {
+        const id = selected;
+        const read = loadScorecard(id).then(saved => {
+          if (savedRead === read && saved && selected === id) dispatch(restoreScorecard(saved));
+        });
+        savedRead = read;
+      }
       window.addEventListener("offline", offline);
       window.addEventListener("online", online);
       restart();
@@ -306,7 +362,7 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
     } else if (reconnectToMatch.match(action) && selected) {
       attempts = 0;
       if (getState().connection.status === "ERROR") {
-        rebase = getState().match.initialization === "ready";
+        rebase = rejectedCursor && getState().match.initialization === "ready";
         rejectedCursor = false;
       }
       restart();

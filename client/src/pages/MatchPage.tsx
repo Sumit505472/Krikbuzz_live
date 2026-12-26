@@ -30,9 +30,13 @@ const AnalyticsPanel = lazy(() => import("../components/analytics/AnalyticsPanel
 
 export function MatchPage() {
   const dispatch = useAppDispatch();
-  const { match, matchRunId, innings, striker, nonStriker, currentBowler, initialization } = useAppSelector(selectMatch);
+  const { match, matchRunId, innings, striker, nonStriker, currentBowler, savedCard, initialization } = useAppSelector(selectMatch);
   const status = useAppSelector((state) => state.connection.status);
-  const [tab, setTab] = useState<Tab>("Live");
+  const [chosen, setTab] = useState<Tab>();
+  useEffect(() => {
+    if (status === "OFFLINE" && initialization === "cached" && !chosen && savedCard) setTab("Scorecard");
+  }, [status, initialization, chosen, savedCard]);
+  const tab = chosen ?? "Live";
   const card = useLiveScorecard();
   const [desktop, setDesktop] = useState(() => window.matchMedia?.("(min-width: 1024px)").matches ?? true);
   useEffect(() => {
@@ -42,7 +46,8 @@ export function MatchPage() {
     return () => media?.removeEventListener?.("change", resize);
   }, []);
   const assistant = useMatchAssistant(match?.id ?? "demo");
-  const quickAsk = tab !== "Assistant" && tab !== "Fan Chat" &&
+  const offline = status === "OFFLINE" || status === "RECONNECTING" || status === "ERROR" || initialization === "cached";
+  const quickAsk = !offline && tab !== "Assistant" && tab !== "Fan Chat" &&
     <QuickAsk assistant={assistant} open={() => setTab("Assistant")} />;
   const predictions = usePredictions();
   useChatHistory();
@@ -53,14 +58,14 @@ export function MatchPage() {
     return () => { dispatch(disconnectFromMatch()); };
   }, [dispatch]);
 
-  const unavailable = !match && (status === "ERROR" || status === "OFFLINE");
+  const unavailable = !match && offline;
   return (
     <MatchLayout
       chatOpen={tab === "Fan Chat" && !unavailable}
       scoreboard={match ? <LiveScoreboard first={card.first} /> : !unavailable && <LoadingSkeleton kind="score" />}
       tabs={!unavailable && <MatchTabs active={tab} onChange={setTab} />}
       showMobileSidebar={tab === "Live" || tab === "Predictions"}
-      sidebar={initialization === "cached" ? (
+      sidebar={initialization === "cached" && !card.data ? (
         <div className="panel sm:max-lg:col-span-2">
           <EmptyState>Reconnect to load player stats and the current over.</EmptyState>
         </div>
@@ -90,7 +95,7 @@ export function MatchPage() {
       {!unavailable && (
         <div role="tabpanel" aria-label={tab} id="match-panel" tabIndex={0} className="min-w-0">
           {!desktop && quickAsk && <div className="mb-4">{quickAsk}</div>}
-          {tab === "Fan Chat" ? <ChatPanel key={match?.id} /> : tab === "Leaderboard" || tab === "Predictions" ? (
+          {offline && ["Assistant", "Analytics", "Summary"].includes(tab) ? <EmptyState>Reconnect to use {tab}. Saved scores remain available in Scorecard.</EmptyState> : tab === "Fan Chat" ? <ChatPanel key={match?.id} /> : tab === "Leaderboard" || tab === "Predictions" ? (
             <div className="space-y-4 sm:space-y-5">
               <PersonalRankCard data={predictions} />
               {tab === "Leaderboard" ? <Leaderboard key={run} data={predictions} /> :
@@ -108,7 +113,7 @@ export function MatchPage() {
             </Suspense>
           ) : tab === "Assistant" ? <MatchAssistant assistant={assistant} /> :
             tab === "Summary" ? <MatchSummaryPanel matchId={match?.id ?? "demo"} /> :
-            tab === "Scorecard" ? <Scorecard key={run} card={card.data}
+            tab === "Scorecard" ? <Scorecard key={run} card={card.data} wickets={card.wickets}
             activeInnings={innings} activeBatters={[striker?.id, nonStriker?.id].filter((id): id is string => !!id)}
             activeBowlerId={currentBowler?.id ?? null} loading={card.loading}
             failed={card.failed} onRetry={card.retry} /> : tab === "Match Info" ? <MatchInfo card={card} /> : (

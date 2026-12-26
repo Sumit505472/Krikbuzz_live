@@ -7,6 +7,7 @@ export const authState = (state: unknown) => (state as { auth: AuthState }).auth
 
 const request = fetchBaseQuery({
   baseUrl: apiUrl,
+  cache: "no-store",
   timeout: 10_000,
   prepareHeaders(headers, { getState, endpoint }) {
     const { token } = authState(getState());
@@ -19,6 +20,10 @@ export const baseApi = createApi({
   reducerPath: "api",
   tagTypes: ["Summaries"],
   async baseQuery(args: Parameters<typeof request>[0], api, options) {
+    const connection = (api.getState() as { connection: { status: string } }).connection;
+    if (api.type === "mutation" && (!navigator.onLine || connection.status === "OFFLINE")) {
+      return { error: { status: "CUSTOM_ERROR" as const, error: "Reconnect to submit." } };
+    }
     const session = authState(api.getState()).session;
     const result = await request(args, api, options);
     if (result.error?.status === 401 && protectedEndpoints.has(api.endpoint) &&
