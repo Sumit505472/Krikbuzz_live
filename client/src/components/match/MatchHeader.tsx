@@ -62,7 +62,7 @@ export function MatchHeader({ finished }: { finished: boolean }) {
                     </span>
                   )}
                 </span>
-                <span className="text-[13px] leading-tight font-bold tracking-tight wrap-anywhere sm:text-lg xl:text-xl">
+                <span className="text-[14px] leading-tight font-bold tracking-tight wrap-anywhere sm:text-lg xl:text-xl">
                   {team.name}
                   {batting && <>
                     <span className="sr-only"> batting</span>

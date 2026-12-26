@@ -1,171 +1,99 @@
-import { Worker, type Job } from "bullmq";
+import type { Job } from "bullmq";
 import { prisma } from "../config/prisma.js";
 import { env } from "../config/env.js";
-import { createCommentaryRedisClient } from "../queue/commentary.queue.js";
-import { AI_SUMMARY_QUEUE_NAME, type SummaryJobData } from "../queue/summary.queue.js";
-import { generateSummaryNarrative, buildDeterministicSummary, buildMatchDeterministicSummary } from "../services/summary.service.js";
+import { nextCheck } from "../queue/aiQueue.js";
+import { dispatchPendingSummaryJobs } from "../queue/summary.dispatch.js";
+import { AI_SUMMARY_QUEUE_NAME, closeSummaryQueue, type SummaryJobData } from "../queue/summary.queue.js";
+import {
+  generateSummaryNarrative, buildDeterministicSummary, buildMatchDeterministicSummary, type SummaryNarrative,
+} from "../services/summary.service.js";
 import { publishSummaryUpdate } from "../realtime/publisher.js";
-import { closePublisher } from "../realtime/publisher.js";
+import { runStandalone, startWorker } from "./runtime.js";
 
-export function createSummaryWorker() {
-  const connection = createCommentaryRedisClient();
-  const worker = new Worker<SummaryJobData>(
-    AI_SUMMARY_QUEUE_NAME,
-    async (job: Job<SummaryJobData>) => {
-      const outbox = await prisma.summaryOutbox.findUnique({
-        where: { id: job.data.outboxId },
-        include: { summary: true },
-      });
-      if (!outbox) throw new Error("Summary outbox row is missing");
-      if (outbox.status === "COMPLETED") return;
+async function processSummary(job: Job<SummaryJobData>) {
+  const row = await prisma.summaryOutbox.findUnique({
+    where: { id: job.data.outboxId }, include: { summary: true },
+  });
+  if (!row || row.summaryId !== job.data.summaryId) throw new Error("Summary outbox mismatch");
+  if (row.status === "COMPLETED" || row.status === "FAILED") return;
+  if (row.summary.status === "COMPLETED") {
+    await prisma.summaryOutbox.update({ where: { id: row.id }, data: { status: "COMPLETED" } });
+    return;
+  }
 
-      await prisma.summaryOutbox.update({
-        where: { id: outbox.id },
-        data: { status: "PROCESSING", attempts: { increment: 1 } },
-      });
-      await prisma.matchSummary.update({
-        where: { id: job.data.summaryId },
-        data: { status: "PROCESSING" },
-      });
+  const { id, summaryId, matchId, type, inningsId, summary } = row;
+  const limit = env.AI_SUMMARY_RETRY_ATTEMPTS;
+  const attempts = Math.min(row.attempts + 1, limit);
+  const finalAttempt = attempts >= limit || job.attemptsMade + 1 >= (job.opts.attempts ?? limit);
+  const claimed = await prisma.$transaction(async (tx) => {
+    const result = await tx.summaryOutbox.updateMany({
+      where: { id, status: { in: ["PENDING", "QUEUED", "PROCESSING"] }, attempts: row.attempts },
+      data: { status: "PROCESSING", attempts, availableAt: nextCheck() },
+    });
+    if (!result.count) return false;
+    await tx.matchSummary.update({ where: { id: summaryId }, data: { status: "PROCESSING" } });
+    return true;
+  });
+  if (!claimed) return;
 
-      const deterministic = job.data.type === "MATCH"
-        ? await buildMatchDeterministicSummary(job.data.matchId)
-        : await buildDeterministicSummary(job.data.matchId, job.data.inningsId ?? undefined);
-      let source: "AI" | "DETERMINISTIC" = "DETERMINISTIC";
-      let narrative: {
-        headline: string;
-        overview: string;
-        keyHighlights: Array<{ title: string; description: string }>;
-        turningPoints: Array<{ eventId: string; description: string }>;
-        conclusion: string;
-      } = deterministic;
-      let model: string | null = null;
-
-      if (env.AI_SUMMARY_ENABLED === "true") {
-        try {
-          const verifiedEventIds = (deterministic.turningPoints as Array<{ eventId: string }>).map((point) => point.eventId);
-          const generated = await generateSummaryNarrative(deterministic, verifiedEventIds);
-          narrative = generated;
-          source = "AI";
-          model = env.GEMINI_MODEL ?? "configured-model";
-        } catch (error) {
-          const name = error instanceof Error ? error.name : "UnknownError";
-          console.warn(`[AI-SUMMARY] Generation fallback match=${job.data.matchId} (${name})`);
-        }
+  const claim = { id, attempts, status: "PROCESSING" as const };
+  try {
+    const facts = type === "MATCH"
+      ? await buildMatchDeterministicSummary(matchId, summary.asOfSequence)
+      : await buildDeterministicSummary(matchId, inningsId ?? undefined);
+    let narrative: SummaryNarrative = facts;
+    let source: "AI" | "DETERMINISTIC" = "DETERMINISTIC";
+    let lastError: string | null = null;
+    if (env.AI_SUMMARY_ENABLED === "true" && row.attempts < limit) {
+      try {
+        narrative = await generateSummaryNarrative(facts, facts.turningPoints.map((p) => p.eventId));
+        source = "AI";
+      } catch (error) {
+        if (!finalAttempt) throw error;
+        lastError = "Provider failed. Deterministic summary saved.";
+        console.warn(`[AI-SUMMARY] Fallback for ${summaryId} after ${attempts} attempts`);
       }
-
-      await prisma.matchSummary.update({
-        where: { id: job.data.summaryId },
-        data: {
-          status: "COMPLETED",
-          source,
-          headline: narrative.headline,
-          overview: narrative.overview,
-          keyHighlights: narrative.keyHighlights,
-          turningPoints: narrative.turningPoints,
-          conclusion: narrative.conclusion,
-          statistics: deterministic.statistics,
-          model,
-        },
-      });
-
-      if (job.data.type === "MATCH" && job.data.inningsId) {
-        await prisma.matchSummary.updateMany({
-          where: { matchId: job.data.matchId, type: "INNINGS_2" },
-          data: {
-            status: "COMPLETED",
-            source,
-            headline: narrative.headline,
-            overview: narrative.overview,
-            keyHighlights: narrative.keyHighlights,
-            conclusion: narrative.conclusion,
-            statistics: deterministic.statistics,
-            model,
-          },
-        });
-      }
-
-      await prisma.summaryOutbox.update({
-        where: { id: outbox.id },
-        data: { status: "COMPLETED", lastError: null },
-      });
-      await publishSummaryUpdate(
-        job.data.matchId,
-        job.data.summaryId,
-        job.data.type,
-        source,
-        "COMPLETED",
-      );
-    },
-    {
-      connection,
-      concurrency: env.AI_SUMMARY_CONCURRENT_JOBS,
-      limiter: { max: 1, duration: 1_000 },
-    },
-  );
-
-  worker.on("failed", async (job, error) => {
-    if (!job || job.attemptsMade < env.AI_SUMMARY_RETRY_ATTEMPTS) return;
-    try {
-      const fallback = job.data.type === "MATCH"
-        ? await buildMatchDeterministicSummary(job.data.matchId)
-        : await buildDeterministicSummary(job.data.matchId, job.data.inningsId ?? undefined);
-      await prisma.matchSummary.update({
-        where: { id: job.data.summaryId },
-        data: {
-          status: "COMPLETED",
-          source: "DETERMINISTIC",
-          headline: fallback.headline,
-          overview: fallback.overview,
-          keyHighlights: fallback.keyHighlights,
-          turningPoints: fallback.turningPoints,
-          conclusion: fallback.conclusion,
-          statistics: fallback.statistics,
-          model: null,
-        },
-      });
-      await prisma.summaryOutbox.update({
-        where: { id: job.data.outboxId },
-        data: { status: "FAILED", lastError: error.message.slice(0, 500) },
-      });
-      await publishSummaryUpdate(job.data.matchId, job.data.summaryId, job.data.type, "DETERMINISTIC", "COMPLETED");
-    } catch {
-      await prisma.matchSummary.updateMany({
-        where: { id: job.data.summaryId },
-        data: { status: "FAILED" },
-      }).catch(() => undefined);
-      await prisma.summaryOutbox.update({
-        where: { id: job.data.outboxId },
-        data: { status: "FAILED", lastError: error.message.slice(0, 500) },
-      }).catch(() => undefined);
     }
-  });
-
-  worker.on("error", (error) => {
-    console.error(`[AI-SUMMARY] Worker error (${error.name})`);
-  });
-
-  return { worker, connection };
+    const saved = await prisma.$transaction(async (tx) => {
+      const result = await tx.summaryOutbox.updateMany({
+        where: claim, data: { status: "COMPLETED", lastError },
+      });
+      if (!result.count) return false;
+      await tx.matchSummary.update({
+        where: { id: summaryId },
+        data: {
+          status: "COMPLETED", source,
+          headline: narrative.headline, overview: narrative.overview,
+          keyHighlights: narrative.keyHighlights, turningPoints: narrative.turningPoints,
+          conclusion: narrative.conclusion, statistics: facts.statistics,
+          model: source === "AI" ? env.GEMINI_MODEL : null,
+        },
+      });
+      return true;
+    });
+    if (saved) await publishSummaryUpdate(matchId, summaryId, type, source, "COMPLETED");
+  } catch (error) {
+    const changed = await prisma.$transaction(async (tx) => {
+      const result = await tx.summaryOutbox.updateMany({
+        where: claim, data: {
+          status: finalAttempt ? "FAILED" : "QUEUED",
+          lastError: error instanceof Error ? error.name : "UnknownError",
+        },
+      });
+      if (!result.count) return false;
+      await tx.matchSummary.update({
+        where: { id: summaryId }, data: { status: finalAttempt ? "FAILED" : "PENDING" },
+      });
+      return true;
+    });
+    if (changed && finalAttempt) await publishSummaryUpdate(matchId, summaryId, type, "DETERMINISTIC", "FAILED");
+    throw new Error("Summary processing failed");
+  }
 }
 
-export async function closeSummaryWorker(worker: Worker, connection: Awaited<ReturnType<typeof createCommentaryRedisClient>>): Promise<void> {
-  await worker.close();
-  await connection.quit();
-  await closePublisher();
+export function createSummaryWorker(matchId?: string) {
+  return startWorker(AI_SUMMARY_QUEUE_NAME, processSummary,
+    () => dispatchPendingSummaryJobs(100, matchId, true), env.AI_SUMMARY_CONCURRENT_JOBS, 1);
 }
 
-async function runStandaloneWorker(): Promise<void> {
-  const runtime = createSummaryWorker();
-  const shutdown = async (signal: string) => {
-    console.log(`${signal} received; stopping AI summary worker`);
-    await closeSummaryWorker(runtime.worker, runtime.connection);
-  };
-  process.once("SIGINT", () => void shutdown("SIGINT"));
-  process.once("SIGTERM", () => void shutdown("SIGTERM"));
-  await import("../queue/summary.dispatch.js").then(({ dispatchPendingSummaryJobs }) => dispatchPendingSummaryJobs());
-  console.log(`[AI-SUMMARY] Worker started concurrency=${env.AI_SUMMARY_CONCURRENT_JOBS}`);
-}
-
-if (import.meta.url === `file://${process.argv[1].replaceAll("\\", "/")}`) {
-  void runStandaloneWorker();
-}
+runStandalone(import.meta.url, createSummaryWorker, closeSummaryQueue);

@@ -156,7 +156,9 @@ export function validateCricketState(state: CricketState): void {
   }
 }
 
-export function isInningsCompleted(state: CricketState): boolean {
+type InningsScore = Pick<CricketState, "totalRuns" | "wickets" | "legalBalls" | "maxOvers" | "target">;
+
+export function isInningsCompleted(state: InningsScore): boolean {
   return (
     state.wickets >= MAX_WICKETS ||
     state.legalBalls >= state.maxOvers * LEGAL_BALLS_PER_OVER ||
@@ -242,7 +244,7 @@ export function createInningsResult(state: CricketState): InningsResult {
   };
 }
 
-export function determineMatchResult(state: CricketState): MatchResult {
+export function determineMatchResult(state: InningsScore & Pick<CricketState, "inningsNumber">): MatchResult {
   if (
     state.inningsNumber !== 2 ||
     state.target === undefined ||

@@ -2,11 +2,6 @@ import { useId } from "react";
 import { CircleCheck } from "lucide-react";
 import type { Bucket } from "../../services/predictionApi";
 
-const colors = {
-  "0-5": "peer-checked:border-green-400 peer-checked:bg-green-400/10 peer-checked:text-green-300",
-  "6-10": "peer-checked:border-blue-400 peer-checked:bg-blue-400/15 peer-checked:text-blue-200",
-  "11+": "peer-checked:border-violet-400 peer-checked:bg-violet-400/15 peer-checked:text-violet-200",
-};
 
 export const bucketLabel = (bucket: Bucket) => bucket.replace("-", "–");
 
@@ -28,7 +23,7 @@ export function PredictionOptions({ buckets, selected, disabled, onSelect }: Pro
             onChange={() => onSelect(bucket)} />
           <span className={`relative flex min-h-15 flex-col items-center justify-center rounded-xl border border-slate-600
             bg-elevated text-lg leading-6 font-bold transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-green-300
-            ${disabled ? "" : "hover:border-slate-400"} ${colors[bucket]}`}>
+            ${disabled ? "" : "hover:border-slate-400"} peer-checked:border-primary peer-checked:bg-primary/10 peer-checked:text-green-300`}>
             {bucketLabel(bucket)}
             <span className="text-xs leading-4 font-medium text-slate-300">runs</span>
             {selected === bucket && <CircleCheck className="absolute top-1 right-1" size={13} aria-hidden="true" />}

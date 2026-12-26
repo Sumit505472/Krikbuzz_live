@@ -10,6 +10,7 @@ import {
   connectToMatch, disconnectFromMatch, reconnectDelay, reconnectToMatch,
 } from "../middleware/websocketMiddleware";
 import { baseApi } from "../services/baseApi";
+import { matchApi } from "../services/matchApi";
 import { ball, snapshot } from "./fixtures";
 
 class MockSocket {
@@ -70,6 +71,36 @@ afterEach(() => {
 });
 
 describe("snapshot, connection and application cursor", () => {
+  it("refreshes subscribed summaries after a worker update and reconnect without a new ball", async () => {
+    const socket = await connect();
+    let summaries = 0;
+    fetchMock.mockImplementation(async (input) => {
+      if ((input as Request).url.endsWith("/summaries")) {
+        summaries++;
+        return Response.json({ matchId: "demo", summaries: [{ id: "s", headline: `Update ${summaries}` }] });
+      }
+      return Response.json(snapshot());
+    });
+    const subscription = store.dispatch(matchApi.endpoints.getSummaries.initiate("demo"));
+    await subscription.unwrap();
+    const headline = () => matchApi.endpoints.getSummaries.select("demo")(state()).data?.summaries[0].headline;
+    try {
+      socket.send({ type: "summary_update", matchId: "demo", summaryId: "s",
+        summaryType: "INNINGS_1", source: "AI", status: "COMPLETED" });
+      await vi.waitFor(() => expect(headline()).toBe("Update 2"));
+      online = false;
+      window.dispatchEvent(new Event("offline"));
+      online = true;
+      window.dispatchEvent(new Event("online"));
+      await waitForSockets(2);
+      latest().onopen?.();
+      await vi.waitFor(() => expect(headline()).toBe("Update 3"));
+      expect(state().match.lastProcessedSeq).toBe(40);
+    } finally {
+      subscription.unsubscribe();
+    }
+  });
+
   it("fetches a public snapshot first and connects once from its currentSeq", async () => {
     const socket = await connect();
     store.dispatch(connectToMatch("demo"));

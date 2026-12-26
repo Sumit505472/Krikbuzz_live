@@ -34,6 +34,7 @@ import {
   isAiCommentaryEnabled,
 } from "../services/commentary.service.js";
 import { dispatchPendingCommentaryJobs } from "../queue/commentary.dispatch.js";
+import { stageSummary } from "../services/summaryOutbox.service.js";
 import { dispatchPendingSummaryJobs } from "../queue/summary.dispatch.js";
 
 type Transaction = Prisma.TransactionClient;
@@ -475,9 +476,7 @@ export async function simulateNextDelivery(
       const deterministicCommentary = generateDeterministicCommentary({
         batterName: batter.name,
         bowlerName: bowler.name,
-        dismissedName: deliveryResult.dismissedPlayerId
-          ? null
-          : null,
+        dismissedName: ball.dismissedPlayer?.name ?? null,
         batterRuns: deliveryResult.batterRuns,
         extraRuns: deliveryResult.extraRuns,
         extraType: outcome.type === "WIDE"
@@ -628,35 +627,7 @@ export async function simulateNextDelivery(
             target,
             options.rng,
           );
-          const firstSummary = await transaction.matchSummary.upsert({
-            where: {
-              matchId_type_inningsId: {
-                matchId: match.id,
-                type: "INNINGS_1",
-                inningsId: innings.id,
-              },
-            },
-            create: {
-              matchId: match.id,
-              inningsId: innings.id,
-              type: "INNINGS_1",
-              status: "PENDING",
-              source: "DETERMINISTIC",
-              asOfSequence: sequence.currentSeq,
-            },
-            update: { asOfSequence: sequence.currentSeq },
-          });
-          await transaction.summaryOutbox.upsert({
-            where: { summaryId: firstSummary.id },
-            create: {
-              summaryId: firstSummary.id,
-              matchId: match.id,
-              inningsId: innings.id,
-              type: "INNINGS_1",
-              status: "PENDING",
-            },
-            update: {},
-          });
+          await stageSummary(transaction, match.id, innings.id, "INNINGS_1", sequence.currentSeq);
         } else {
           const matchResult = deliveryResult.matchResult;
           if (!matchResult) {
@@ -678,54 +649,8 @@ export async function simulateNextDelivery(
               winnerId,
             },
           });
-          await transaction.matchSummary.upsert({
-            where: {
-              matchId_type_inningsId: {
-                matchId: match.id,
-                type: "INNINGS_2",
-                inningsId: innings.id,
-              },
-            },
-            create: {
-              matchId: match.id,
-              inningsId: innings.id,
-              type: "INNINGS_2",
-              status: "PENDING",
-              source: "DETERMINISTIC",
-              asOfSequence: sequence.currentSeq,
-            },
-            update: { asOfSequence: sequence.currentSeq },
-          });
-          const existingMatchSummary = await transaction.matchSummary.findFirst({
-            where: { matchId: match.id, type: "MATCH", inningsId: null },
-            select: { id: true },
-          });
-          const matchSummary = existingMatchSummary
-            ? await transaction.matchSummary.update({
-                where: { id: existingMatchSummary.id },
-                data: { asOfSequence: sequence.currentSeq },
-                select: { id: true },
-              })
-            : await transaction.matchSummary.create({
-                data: {
-                  matchId: match.id,
-                  type: "MATCH",
-                  status: "PENDING",
-                  source: "DETERMINISTIC",
-                  asOfSequence: sequence.currentSeq,
-                },
-                select: { id: true },
-              });
-          await transaction.summaryOutbox.upsert({
-            where: { summaryId: matchSummary.id },
-            create: {
-              summaryId: matchSummary.id,
-              matchId: match.id,
-              type: "MATCH",
-              status: "PENDING",
-            },
-            update: {},
-          });
+          await stageSummary(transaction, match.id, innings.id, "INNINGS_2", sequence.currentSeq);
+          await stageSummary(transaction, match.id, innings.id, "MATCH", sequence.currentSeq);
         }
       } else if (over.overNumber < match.oversPerInnings) {
         await ensureUpcomingOver(
@@ -790,13 +715,13 @@ export async function simulateAndPublishDelivery(
   // Prisma resolves $transaction only after the commit succeeds.
   await publishCommittedDelivery(result.event);
   try {
-    await dispatchPendingCommentaryJobs();
+    await dispatchPendingCommentaryJobs(undefined, result.matchId);
   } catch (error) {
     const name = error instanceof Error ? error.name : "UnknownError";
     console.error(`[AI-COMMENTARY] Post-commit dispatch failed match=${result.matchId} seq=${result.seq} (${name})`);
   }
   try {
-    await dispatchPendingSummaryJobs();
+    await dispatchPendingSummaryJobs(10, result.matchId);
   } catch (error) {
     const name = error instanceof Error ? error.name : "UnknownError";
     console.error(`[AI-SUMMARY] Post-commit dispatch failed match=${result.matchId} seq=${result.seq} (${name})`);

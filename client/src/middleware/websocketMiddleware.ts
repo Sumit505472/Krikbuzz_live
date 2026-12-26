@@ -170,6 +170,8 @@ export const websocketMiddleware: Middleware<{}, RootState, Dispatch> = ({ dispa
     ws.onopen = () => {
       if (version !== generation) return;
       dispatch(socketOpened(Date.now()));
+      // Summary changes have no delivery sequence and are not part of ball replay.
+      if (resuming) dispatch(matchApi.util.invalidateTags([{ type: "Summaries", id }]));
       // No sync-complete frame exists. Compare a reconnect with a fresh boundary.
       checkingBoundary = resuming && target <= cursor();
       status(checkingBoundary || target > cursor() ? "SYNCING" : "LIVE");

@@ -13,6 +13,7 @@ import { BattingTable } from "../components/match/BattingTable";
 import { BowlingTable } from "../components/match/BowlingTable";
 import { CurrentOver } from "../components/match/CurrentOver";
 import { DeliveryBadge } from "../components/match/DeliveryBadge";
+import { MatchTabs } from "../components/match/MatchTabs";
 import { LiveScoreboard } from "../components/match/LiveScoreboard";
 import { connectionChanged, deliveryProcessed } from "../features/connection/connectionSlice";
 import { clearScore, loadScore, saveScore } from "../features/match/matchCache";
@@ -69,6 +70,21 @@ function firstInnings(): InningsCard {
 }
 
 describe("match presentation", () => {
+  it("offers a mobile account popover alongside direct sign in", () => {
+    const view = render(<App />);
+    const trigger = view.querySelector('[popovertarget="mobile-menu"]');
+    expect(trigger?.getAttribute("aria-label")).toBe("Site menu");
+    expect(view.querySelector("#mobile-menu")?.textContent).toContain("Create account");
+    expect(view.querySelector("header")?.textContent).toContain("Sign in");
+  });
+
+  it("keeps the score accessible and the stadium independent of delivery data", () => {
+    seed();
+    const view = render(<LiveScoreboard />);
+    expect(view.querySelector(".stadium [aria-live=polite]")?.textContent).toContain("41/2");
+    expect(view.querySelector(".stadium [aria-atomic=true]")).not.toBeNull();
+  });
+
   it("renders the first innings with verified score, remaining balls and labelled estimate", () => {
     seed();
     const view = render(<LiveScoreboard />);
@@ -246,12 +262,44 @@ describe("connection and navigation", () => {
     expect(view.querySelector("[aria-label='Loading score']")).toBeNull();
   });
 
-  it("switches tabs, expands history and updates live stats without opening another socket", async () => {
+  it.each([true, false])("keeps secondary sections accessible with keyboard and pointer (mobile %s)", async (mobile) => {
+    vi.stubGlobal("matchMedia", () => ({ matches: mobile }));
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    const change = vi.fn();
+    try {
+      await act(async () => root.render(<Provider store={store}><MatchTabs active="Summary" onChange={change} /></Provider>));
+      expect(host.querySelectorAll("[role=tab]")).toHaveLength(mobile ? 3 : 5);
+      const more = host.querySelector<HTMLButtonElement>("[aria-expanded]")!;
+      expect(more.getAttribute("aria-current")).toBe("page");
+      await act(async () => more.click());
+      expect(document.activeElement?.textContent).toBe(mobile ? "Analytics" : "Predictions");
+      const press = async (key: string) => act(async () => {
+        document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      });
+      await press("End");
+      expect(document.activeElement?.textContent).toBe("Summary");
+      await press("Escape");
+      expect(document.activeElement).toBe(more);
+      await act(async () => more.click());
+      await act(async () => { document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+      expect(more.getAttribute("aria-expanded")).toBe("false");
+      expect(change).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("sorts commentary, submits Quick Ask once and updates live stats without opening another socket", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const data = snapshot();
     data.last12Deliveries = Array.from({ length: 12 }, (_, i) => ball(29 + i, { commentary: `Delivery ${29 + i}` }));
     const card = { matchId: "demo", matchRunId: "run1", innings: [firstInnings()] };
     const fetchMock = vi.fn(async (input: Request) => {
+      if (input.url.endsWith("/ai/ask")) return Response.json({
+        answer: "Verified score", asOfSequence: 40, evidence: [], source: "DETERMINISTIC",
+      });
       const scope = { matchId: "demo", matchRunId: card.matchRunId };
       if (input.url.endsWith("/leaderboard")) return Response.json({ ...scope, leaderboard: [] });
       if (input.url.endsWith("/predictions/current")) return Response.json({ ...scope, isOpen: false });
@@ -279,14 +327,34 @@ describe("connection and navigation", () => {
       const tabs = host.querySelectorAll<HTMLButtonElement>("[role=tab]");
       expect(host.querySelectorAll("#match-panel li")).toHaveLength(8);
       expect(host.querySelector("#match-panel li")?.textContent).toContain("Delivery 40");
-      await act(async () => host.querySelector<HTMLButtonElement>("#match-panel button")!.click());
+      await act(async () => host.querySelector<HTMLButtonElement>('#match-panel section button')!.click());
       expect(host.querySelectorAll("#match-panel li")).toHaveLength(12);
-      const commentary = Array.from(tabs).find((tab) => tab.textContent === "Commentary")!;
-      await act(async () => commentary.click());
-      expect(commentary.getAttribute("aria-selected")).toBe("true");
+      const order = host.querySelector("select")!;
       await act(async () => {
-        commentary.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        order.value = "oldest";
+        order.dispatchEvent(new Event("change", { bubbles: true }));
       });
+      expect(host.querySelector("#match-panel li")?.textContent).toContain("Delivery 29");
+      const quick = host.querySelector<HTMLInputElement>(".quick-ask input")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(quick, "Current score?");
+        quick.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(host.querySelectorAll(".quick-ask")).toHaveLength(1);
+      await act(async () => {
+        quick.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        await vi.advanceTimersByTimeAsync(20);
+      });
+      expect(host.querySelector("#match-panel")?.textContent).toContain("Current score?");
+      expect(host.querySelector("#match-panel")?.textContent).toContain("Verified score");
+      expect(fetchMock.mock.calls.filter(([req]) => req.url.endsWith("/ai/ask"))).toHaveLength(1);
+      const more = host.querySelector<HTMLButtonElement>('[aria-controls="match-more"]')!;
+      const option = (name: string) => Array.from(host.querySelectorAll<HTMLButtonElement>("#match-more button")).find(b => b.textContent === name)!;
+      await act(async () => more.click());
+      await act(async () => option("Commentary").click());
+      expect(option("Commentary").getAttribute("aria-current")).toBe("page");
+      await act(async () => more.click());
+      await act(async () => option("Match Info").click());
       expect(host.querySelector("#match-panel")?.textContent).toContain("Overs per innings");
       await act(async () => tabs[0].click());
       expect(sockets).toBe(1);

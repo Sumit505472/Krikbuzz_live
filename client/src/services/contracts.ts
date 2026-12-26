@@ -65,6 +65,48 @@ export interface Score {
   runRate: number;
 }
 
+export interface Probability {
+  kind: "heuristic" | "win" | "tie";
+  defending: number;
+  chasing: number;
+}
+
+interface AnalyticsTotals {
+  runs: number;
+  legalBalls: number;
+  runRate: number | null;
+}
+
+export interface MatchAnalytics {
+  matchId: string;
+  matchRunId: string | null;
+  asOfSequence: number;
+  status: MatchInfo["status"];
+  probability: Probability | null;
+  probabilityHistory: Array<Probability & { seq: number; overs: string; runs: number; wickets: number }>;
+  innings: Array<{
+    inningsNumber: number;
+    battingTeam: Team;
+    target: number | null;
+    overs: Array<AnalyticsTotals & {
+      over: number;
+      wickets: number;
+      cumulativeRuns: number;
+      requiredRunRate: number | null;
+    }>;
+    partnerships: Array<AnalyticsTotals & { batters: string[] }>;
+    phases: Array<AnalyticsTotals & { name: string; fromOver: number; toOver: number; wickets: number }>;
+  }>;
+  keyEvents: Array<{
+    seq: number;
+    innings: number;
+    over: number;
+    deliveryNumber: number;
+    type: "wicket" | "expensive_over" | "partnership" | "milestone";
+    description: string;
+  }>;
+}
+
 export interface Ball {
   type: "ball";
   matchId: string;

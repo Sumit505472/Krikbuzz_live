@@ -1,4 +1,4 @@
-import { Clock3, LoaderCircle, Signal, SignalZero, WifiOff } from "lucide-react";
+import { LoaderCircle, Signal, SignalZero, WifiOff } from "lucide-react";
 import { useAppSelector } from "../../app/hooks";
 import { selectLastUpdate } from "../../features/match/matchSelectors";
 
@@ -27,12 +27,8 @@ export function ConnectionIndicator() {
   const [label, color, Icon] = states[status];
   return (
     <div className="flex items-center gap-5">
-      {updated && (
-        <span className="hidden items-center gap-2 border-r border-line pr-5 text-[13px] text-muted sm:flex">
-          <Clock3 size={15} aria-hidden="true" /><UpdatedTime />
-        </span>
-      )}
-      <span role="status" aria-label={label} title={label} className={`inline-flex items-center gap-1.5 text-xs font-semibold sm:gap-2 sm:text-sm ${color}`}>
+
+      <span role="status" aria-label={label} title={updated ? `${label} · Updated ${formatTime.format(updated)}` : label} className={`inline-flex items-center gap-1.5 text-xs font-semibold sm:gap-2 sm:text-sm ${color}`}>
         <Icon aria-hidden="true" size={18} strokeWidth={2.5}
           className={Icon === LoaderCircle ? "motion-safe:animate-spin" : ""} />
         <span className="hidden sm:inline">{label}</span>

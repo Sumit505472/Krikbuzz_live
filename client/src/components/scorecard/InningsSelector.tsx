@@ -1,7 +1,7 @@
 import type { Scorecard } from "../../services/contracts";
 
 interface Props {
-  innings: Scorecard["innings"];
+  innings: Pick<Scorecard["innings"][number], "inningsNumber" | "battingTeam">[];
   selected: number;
   onChange: (inningsNumber: number) => void;
 }

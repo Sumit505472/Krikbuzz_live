@@ -1,5 +1,5 @@
 import { baseApi } from "./baseApi";
-import type { Ball, MatchAssistantAnswer, MatchSnapshot, MatchSummary, MatchSummaryRecord, Scorecard } from "./contracts";
+import type { Ball, MatchAnalytics, MatchAssistantAnswer, MatchSnapshot, MatchSummary, MatchSummaryRecord, Scorecard } from "./contracts";
 
 const matchPath = (id: string) => `matches/${encodeURIComponent(id)}`;
 
@@ -16,6 +16,9 @@ export const matchApi = baseApi.injectEndpoints({
     }),
     getScorecard: build.query<Scorecard, string>({
       query: (id) => `${matchPath(id)}/scorecard`,
+    }),
+    getAnalytics: build.query<MatchAnalytics, string>({
+      query: (id) => `${matchPath(id)}/analytics`,
     }),
     simulate: build.mutation<Ball, string>({
       query: (id) => ({ url: `${matchPath(id)}/simulate`, method: "POST" }),

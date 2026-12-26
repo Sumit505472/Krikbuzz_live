@@ -6,6 +6,7 @@ import {
   simulateMatchDelivery,
 } from "../services/match.service.js";
 import { getCurrentScorecard } from "../services/scorecard.service.js";
+import { getMatchAnalytics } from "../services/analytics.service.js";
 import { AppError } from "../utils/AppError.js";
 import {
   matchIdParamsSchema,
@@ -62,6 +63,12 @@ export const getMatchScorecardController: RequestHandler = async (
   response.status(200).json(await getCurrentScorecard(matchId));
 };
 
+export const getMatchAnalyticsController: RequestHandler = async (request, response) => {
+  const matchId = parseMatchId(request.params);
+  if (Object.keys(request.query).length > 0) throw new AppError("Invalid analytics query", 400);
+  response.status(200).json(await getMatchAnalytics(matchId));
+};
+
 export const simulateMatchController: RequestHandler = async (
   request,
   response,
@@ -105,14 +112,14 @@ export const getMatchSummariesController: RequestHandler = async (
   if (!match) throw new AppError("Match not found", 404);
   const summaries = await prisma.matchSummary.findMany({
     where: { matchId },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ asOfSequence: "asc" }, { type: "asc" }],
   });
   response.status(200).json({
     matchId,
     summaries: summaries.map((summary) => ({
       id: summary.id,
       matchId: summary.matchId,
-      inningsId: summary.inningsId,
+      inningsId: summary.type === "MATCH" ? null : summary.inningsId,
       type: summary.type,
       status: summary.status,
       source: summary.source,
@@ -134,11 +141,11 @@ export const getInningsSummaryController: RequestHandler = async (
   request,
   response,
 ): Promise<void> => {
-  const matchId = parseMatchId(request.params);
-  const inningsId = typeof request.params.inningsId === "string" ? request.params.inningsId : "";
+  const matchId = parseMatchId({ id: request.params.id });
+  const inningsId = typeof request.params.inningsId === "string" ? request.params.inningsId.trim() : "";
   if (!inningsId) throw new AppError("Invalid innings ID", 400);
   const summary = await prisma.matchSummary.findFirst({
-    where: { matchId, inningsId },
+    where: { matchId, inningsId, type: { not: "MATCH" } },
   });
   if (!summary) throw new AppError("Innings summary not found", 404);
   response.status(200).json({

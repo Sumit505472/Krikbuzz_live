@@ -231,6 +231,7 @@ describe("history and personal standings", () => {
   ] as const)("renders %s with %s points independently of the next pick", async (status, points, label) => {
     history = [pick({ status, points, actualRuns: 6, actualBucket: "6-10" })];
     await mount("a");
+    await click(button("More"));
     await click(button("Predictions"));
     expect(card().textContent).toContain(label);
     const list = host.querySelector('[aria-label="Prediction history"]')!;
@@ -243,6 +244,7 @@ describe("history and personal standings", () => {
 
   it("keeps the empty board and unranked card meaningful", async () => {
     await mount("a");
+    await click(button("More"));
     await click(button("Leaderboard"));
     expect(host.textContent).toContain("Rankings appear");
     expect(host.textContent).toContain("Unranked");
@@ -253,6 +255,7 @@ describe("history and personal standings", () => {
     board = Array.from({ length: 25 }, (_, i) => entry(i + 1));
     await mount("fan23");
     expect(host.querySelectorAll('[aria-label="Top five"] li')).toHaveLength(5);
+    await click(button("More"));
     await click(button("Leaderboard"));
     expect(host.querySelector('[aria-label="Personal rank"]')?.textContent).toContain("#23");
     await click(button("Show more"));
@@ -266,6 +269,7 @@ describe("history and personal standings", () => {
     history = [pick({ over: 7 })];
     board = [entry(1, "a")];
     await mount("a");
+    await click(button("More"));
     await click(button("Predictions"));
     expect(card().textContent).toContain("Confirmed");
     history = [];
@@ -334,6 +338,7 @@ describe("standings on the single match socket", () => {
     await emit({ ...update(40), leaderboard: board.slice(0, 20) });
     await wait();
     await act(async () => { finish(Response.json({ ...scope, leaderboard: [] })); });
+    await click(button("More"));
     await click(button("Leaderboard"));
     await click(button("Show more"));
     expect(host.querySelectorAll("#match-panel li")).toHaveLength(24);
@@ -344,6 +349,7 @@ describe("standings on the single match socket", () => {
   it("shows live leaders alongside the rest of the table while the full request is delayed", async () => {
     board = Array.from({ length: 25 }, (_, i) => entry(i + 1));
     await mount();
+    await click(button("More"));
     await click(button("Leaderboard"));
     await click(button("Show more"));
     let finish!: (response: Response) => void;
@@ -359,6 +365,7 @@ describe("standings on the single match socket", () => {
   it("retries a failed full leaderboard request", async () => {
     leaderboard = async () => Response.json({}, { status: 503 });
     await mount();
+    await click(button("More"));
     await click(button("Leaderboard"));
     expect(host.textContent).toContain("Couldn’t refresh standings");
     leaderboard = async () => Response.json({ ...scope, leaderboard: [entry(1)] });

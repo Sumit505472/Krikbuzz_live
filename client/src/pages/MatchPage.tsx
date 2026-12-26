@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useAppDispatch, useAppSelector } from "../app/hooks";
 import { EmptyState } from "../components/common/EmptyState";
 import { RetryButton } from "../components/common/ErrorState";
@@ -23,8 +23,10 @@ import { Scorecard } from "../components/scorecard/Scorecard";
 import { selectMatch } from "../features/match/matchSelectors";
 import { useLiveScorecard } from "../features/match/useLiveScorecard";
 import { connectToMatch, disconnectFromMatch } from "../middleware/websocketMiddleware";
-import { MatchAssistant } from "../components/assistant/MatchAssistant";
+import { MatchAssistant, QuickAsk, useMatchAssistant } from "../components/assistant/MatchAssistant";
 import { MatchSummaryPanel } from "../components/summary/MatchSummary";
+
+const AnalyticsPanel = lazy(() => import("../components/analytics/AnalyticsPanel"));
 
 export function MatchPage() {
   const dispatch = useAppDispatch();
@@ -32,6 +34,16 @@ export function MatchPage() {
   const status = useAppSelector((state) => state.connection.status);
   const [tab, setTab] = useState<Tab>("Live");
   const card = useLiveScorecard();
+  const [desktop, setDesktop] = useState(() => window.matchMedia?.("(min-width: 1024px)").matches ?? true);
+  useEffect(() => {
+    const media = window.matchMedia?.("(min-width: 1024px)");
+    const resize = () => setDesktop(!!media?.matches);
+    media?.addEventListener?.("change", resize);
+    return () => media?.removeEventListener?.("change", resize);
+  }, []);
+  const assistant = useMatchAssistant(match?.id ?? "demo");
+  const quickAsk = tab !== "Assistant" && tab !== "Fan Chat" &&
+    <QuickAsk assistant={assistant} open={() => setTab("Assistant")} />;
   const predictions = usePredictions();
   useChatHistory();
   const run = `${match?.id}:${matchRunId}`;
@@ -64,6 +76,7 @@ export function MatchPage() {
             <p role="alert">Player stats unavailable.</p><RetryButton onRetry={card.retry} />
           </div>
         )}
+        {desktop && quickAsk}
         <CurrentOver />
         </div>
         {match && tab !== "Leaderboard" && <div className="hidden lg:block">
@@ -76,6 +89,7 @@ export function MatchPage() {
     >
       {!unavailable && (
         <div role="tabpanel" aria-label={tab} id="match-panel" tabIndex={0} className="min-w-0">
+          {!desktop && quickAsk && <div className="mb-4">{quickAsk}</div>}
           {tab === "Fan Chat" ? <ChatPanel key={match?.id} /> : tab === "Leaderboard" || tab === "Predictions" ? (
             <div className="space-y-4 sm:space-y-5">
               <PersonalRankCard data={predictions} />
@@ -88,7 +102,11 @@ export function MatchPage() {
                   </section>
                 )}
             </div>
-          ) : tab === "Assistant" ? <MatchAssistant key={match?.id} matchId={match?.id ?? "demo"} /> :
+          ) : tab === "Analytics" ? (
+            <Suspense fallback={<section className="panel p-5" role="status">Loading analytics…</section>}>
+              <AnalyticsPanel key={run} />
+            </Suspense>
+          ) : tab === "Assistant" ? <MatchAssistant assistant={assistant} /> :
             tab === "Summary" ? <MatchSummaryPanel matchId={match?.id ?? "demo"} /> :
             tab === "Scorecard" ? <Scorecard key={run} card={card.data}
             activeInnings={innings} activeBatters={[striker?.id, nonStriker?.id].filter((id): id is string => !!id)}

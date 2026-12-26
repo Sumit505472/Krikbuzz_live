@@ -140,11 +140,13 @@ The completed-inning pipeline writes a durable `MatchSummary` and
 A standalone BullMQ summary worker processes completed innings and match
 finishes without blocking scoring or WebSocket ball updates.
 
-The first innings creates an innings summary. A completed second innings
-creates one combined match job that also completes the second-innings summary,
-limiting a standard match to a first-innings request and one combined final
-request. Gemini calls are mocked in tests and disabled by default in test
-configuration.
+Each innings has its own summary job. The end of the second innings also
+queues a final match summary. Each of these three jobs uses a stable outbox
+ID, so replaying a dispatch preserves its identity. The summary worker
+checks overdue work at startup and every ten seconds, including missing
+legacy second-innings jobs. Historical summaries use the original run's
+scorecard even after the simulator loops. See the
+[pipeline verification and recovery guide](docs/ai-pipeline.md).
 
 - `GET /api/matches/:id/summaries`
 - `GET /api/matches/:id/innings/:inningsId/summary`
@@ -158,11 +160,18 @@ npm run dev:summary-worker
 ```
 
 For production builds use `npm run start:summary-worker` in a separate process.
-Provider failures produce a persisted deterministic fallback; real Gemini API
-requests require an explicitly configured key and model and must not be made
-without approval.
+After bounded retries, a provider failure produces a persisted deterministic
+summary. Set `AI_SUMMARY_ENABLED=false` to use verified match data directly
+without a provider call. Tests use mocks and remove local provider keys.
+Real Gemini requests require explicit approval and a configured key and model.
 
 ## AI Match Assistant
+
+Quick Ask and the full Assistant support [voice questions](docs/voice.md)
+on compatible browsers over HTTPS or localhost. Select the microphone,
+review the transcript and press Send. Your browser may process speech
+through its provider. Krikbuzz receives only the submitted question text.
+Typing remains available without microphone permission. Read aloud is opt-in.
 
 The match assistant answers with verified PostgreSQL match context. It uses
 deterministic classification and statistics for factual questions, while
@@ -218,6 +227,8 @@ The API writes each eligible delivery and a durable commentary outbox row in the
 same PostgreSQL transaction. A separate BullMQ worker generates AI commentary
 after the commit and publishes only the persisted result through Redis Pub/Sub.
 The existing ball feed remains deterministic and is never blocked by Gemini.
+The worker recognizes already queued legacy commentary jobs. It preserves
+the original line and publishes the deterministic result if retries run out.
 
 Configure `AI_COMMENTARY_ENABLED`, `AI_COMMENTARY_MODE`, `GEMINI_MODEL`,
 `GEMINI_TIMEOUT_MS`, `AI_COMMENTARY_CONCURRENT_JOBS`,
@@ -750,6 +761,16 @@ in memory only: refreshing the page requires signing in again. An expired
 session is cleared and prompts the fan to sign in again without interrupting
 the public match stream.
 
+### Live analytics
+
+Open **Analytics** to compare both innings, inspect the chase estimate and
+run rates, or switch innings for partnerships and match phases. Hover, tap,
+or focus a chart and use the arrow keys to inspect a delivery or over.
+The public `GET /api/matches/:id/analytics` endpoint uses the current match
+run and committed sequence. It requires no AI key or additional worker.
+See [match analytics](docs/analytics.md) for the formula, API examples,
+verification commands and screenshots.
+
 ### Fan Chat in the browser
 
 **Fan Chat** shares the scoreboard's WebSocket. Guests can read messages
@@ -913,16 +934,19 @@ npm run smoke:fanout
 npm run smoke:reconnect
 ```
 
-Each run uses a random Redis channel prefix and isolated match records.
+Each run uses a random Redis prefix for channels and BullMQ queues, and
+isolated match records.
 The fan-out script opens a loopback HTTP server on an ephemeral port, waits
 for subscription and 50 native `ws` clients, then commits and publishes ten
 deliveries. It tracks each client's sequences independently. Latency uses
 the same monotonic clock immediately before publication and on receipt,
 excluding transaction time. The report includes missing, duplicate and
 out-of-order counts, mean, P95, P99 and maximum latency. Any delivery
-anomaly or maximum latency of at least 1,000 ms fails the check. Cleanup
-closes clients and dependencies and deletes only the generated fixture.
-The process has a 60-second deadline.
+anomaly or maximum latency of at least 1,000 ms fails the check. Both scripts
+close the sockets, hub, HTTP listener, publisher, queue producers and Prisma
+in cleanup, then exit naturally. Only the generated test fixtures are removed.
+The shutdown regression test also runs each command in a child process with
+both producers open.
 
 The reconnect check uses 50 clients and 30 deliveries. It disconnects 20
 fans after ball 10 and rejoins them after ball 20. It holds the first

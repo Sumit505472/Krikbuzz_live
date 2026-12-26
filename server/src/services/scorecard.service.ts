@@ -9,7 +9,7 @@ import { AppError } from "../utils/AppError.js";
 
 const REPEATABLE_READ = Prisma.TransactionIsolationLevel.RepeatableRead;
 
-export async function getCurrentScorecard(matchId: string) {
+export async function getCurrentScorecard(matchId: string, matchRunId?: string) {
   return prisma.$transaction(
     async (transaction) => {
       const match = await transaction.match.findUnique({
@@ -17,6 +17,7 @@ export async function getCurrentScorecard(matchId: string) {
         select: {
           id: true,
           matchRuns: {
+            where: { id: matchRunId },
             orderBy: { runNumber: "desc" },
             take: 1,
             select: { id: true },

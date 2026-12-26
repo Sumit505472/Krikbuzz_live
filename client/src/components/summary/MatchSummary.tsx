@@ -2,7 +2,7 @@ import { Sparkles } from "lucide-react";
 import { useGetSummariesQuery } from "../../services/matchApi";
 
 export function MatchSummaryPanel({ matchId }: { matchId: string }) {
-  const { data, isLoading, isError, refetch } = useGetSummariesQuery(matchId);
+  const { data, isLoading, isError, refetch } = useGetSummariesQuery(matchId, { refetchOnMountOrArgChange: true });
 
   if (isLoading) return <section className="panel p-5" role="status">Loading match insights...</section>;
   if (isError) return (
@@ -30,7 +30,9 @@ export function MatchSummaryPanel({ matchId }: { matchId: string }) {
               {summary.status === "COMPLETED" ? summary.source : summary.status}
             </span>
           </div>
-          {summary.status === "PENDING" || summary.status === "PROCESSING" ? (
+          {summary.status === "FAILED" ? (
+            <p className="p-5 text-sm text-amber-200" role="alert">This summary could not be generated.</p>
+          ) : summary.status === "PENDING" || summary.status === "PROCESSING" ? (
             <p className="p-5 text-sm text-muted" role="status">Generating verified match insights...</p>
           ) : (
             <div className="p-4 sm:p-5">

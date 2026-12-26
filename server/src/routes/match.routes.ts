@@ -6,6 +6,7 @@ import {
   getMatchBallsController,
   getMatchController,
   getMatchScorecardController,
+  getMatchAnalyticsController,
   listMatchesController,
   simulateMatchController,
   askMatchController,
@@ -21,6 +22,7 @@ export const matchRouter = Router();
 matchRouter.get("/", listMatchesController);
 matchRouter.get("/:id/balls", getMatchBallsController);
 matchRouter.get("/:id/scorecard", getMatchScorecardController);
+matchRouter.get("/:id/analytics", getMatchAnalyticsController);
 matchRouter.use("/:id/predictions", predictionRouter);
 matchRouter.use("/:id/chat", chatRouter);
 matchRouter.get("/:id/leaderboard", getLeaderboardController);

@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
-import { ArrowDown, ChevronDown, MessageSquareText } from "lucide-react";
+import { ChevronDown, MessageSquareText } from "lucide-react";
 import { useAppSelector } from "../../app/hooks";
 import { inningsName, overKey, overTotals } from "../../features/match/matchDisplay";
 import type { Ball } from "../../services/contracts";
@@ -29,14 +29,19 @@ export function CommentaryFeed({ expanded, loading }: { expanded: boolean; loadi
   const saved = useAppSelector((state) => state.match.initialization === "cached");
   const [limit, setLimit] = useState(expanded ? 30 : 8);
   const summaries = useMemo(() => completedOvers(history), [history]);
-  const visible = history.slice(-limit).reverse();
+  const [order, setOrder] = useState("newest");
+  const visible = order === "newest" ? history.slice(-limit).reverse() : history.slice(0, limit);
 
   return (
     <section className="panel overflow-hidden" aria-label="Ball-by-ball commentary">
       <div className="panel-heading">
         <MessageSquareText aria-hidden="true" className="text-primary" size={19} />
         <h2>{expanded ? "Commentary" : "Ball-by-ball"}</h2>
-        <span className="panel-meta flex items-center gap-1"><ArrowDown aria-hidden="true" size={14} />Newest first</span>
+        <select aria-label="Delivery order" className="panel-meta rounded-lg border border-line bg-elevated px-2 py-2 text-slate-200"
+          value={order} onChange={e => setOrder(e.target.value)}>
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+        </select>
       </div>
       {loading ? <LoadingSkeleton kind="commentary" /> : !history.length ? (
         <EmptyState>
@@ -51,8 +56,9 @@ export function CommentaryFeed({ expanded, loading }: { expanded: boolean; loadi
                 {index > 0 && visible[index - 1].innings !== ball.innings && (
                   <li className="border-t border-line bg-page p-3 text-center text-sm text-muted">{inningsName(ball.innings)}</li>
                 )}
-                {summary && <OverSummary last={ball} {...summary} />}
+                {summary && order === "newest" && <OverSummary last={ball} {...summary} />}
                 <CommentaryItem ball={ball} />
+                {summary && order === "oldest" && <OverSummary last={ball} {...summary} />}
               </Fragment>
             );
           })}

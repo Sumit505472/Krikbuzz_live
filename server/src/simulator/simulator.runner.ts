@@ -4,6 +4,8 @@ import { env } from "../config/env.js";
 import { connectDatabase, disconnectDatabase, prisma } from "../config/prisma.js";
 import { acquireSimulatorOwnership } from "./advisoryLock.js";
 import { closePublisher } from "../realtime/publisher.js";
+import { closeSummaryQueue } from "../queue/summary.queue.js";
+import { closeCommentaryQueue } from "../queue/commentary.queue.js";
 import { simulateAndPublishDelivery } from "./delivery.service.js";
 import { ensureActiveMatchRun } from "./matchLifecycle.service.js";
 import { createSimulatorScheduler } from "./scheduler.js";
@@ -184,7 +186,7 @@ export async function startSimulator(
           await ownership.release();
         } finally {
           try {
-            await Promise.all([closePublisher(), disconnectDatabase()]);
+            await Promise.all([closePublisher(), disconnectDatabase(), closeSummaryQueue(), closeCommentaryQueue()]);
           } finally {
             clearTimeout(forceExitTimer);
           }

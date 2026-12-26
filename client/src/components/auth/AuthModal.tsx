@@ -57,7 +57,7 @@ export function AuthModal({ open, mode, message, onClose, onModeChange, onSucces
       onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby={`${dialogId}-title`}
         aria-describedby={message ? `${dialogId}-message` : undefined}
-        className="max-h-[92dvh] w-full overflow-y-auto overscroll-contain rounded-t-3xl border border-line bg-[#101827] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:max-h-[min(90dvh,760px)] sm:max-w-105 sm:rounded-2xl sm:p-6">
+        className="max-h-[92dvh] w-full overflow-y-auto overscroll-contain rounded-t-3xl border border-line bg-panel p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:max-h-[min(90dvh,760px)] sm:max-w-105 sm:rounded-2xl sm:p-6">
         <div className="mb-5 flex items-start justify-between gap-3">
           <div>
             <div className="text-[19px] font-extrabold italic tracking-[-.04em]">Krikbuzz <span className="text-primary">Live</span></div>

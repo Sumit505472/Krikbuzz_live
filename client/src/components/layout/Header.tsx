@@ -1,3 +1,4 @@
+import { Menu } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useAppDispatch, useAppSelector } from "../../app/hooks";
 import { AuthModal, type AuthMode } from "../auth/AuthModal";
@@ -37,22 +38,28 @@ export function Header({ compact }: { compact: boolean }) {
   };
   return (
     <>
-    <header className="sticky top-0 z-20 border-b border-line bg-[#0c1321]">
+    <header className="sticky top-0 z-20 border-b border-line bg-header">
       <div className="shell flex h-15 items-center justify-between gap-2 sm:h-18">
         <div className="flex min-w-0 items-center gap-2">
           <img src="/krikbuzz.svg" alt="" className="w-9 sm:w-11" />
-          <span className="whitespace-nowrap text-[18px] font-extrabold tracking-[-.045em] italic sm:text-[25px]">
+          <span className="whitespace-nowrap text-[19px] font-extrabold tracking-[-.045em] italic sm:text-[25px]">
             Krikbuzz <span className="text-primary">Live</span>
           </span>
         </div>
-        <div className="flex shrink-0 items-center gap-2 sm:gap-4">
-          <ConnectionIndicator />
+        <div className="flex shrink-0 items-center gap-1 sm:gap-4">
+          <div className="hidden md:block"><ConnectionIndicator /></div>
           {user ? <UserMenu /> : <>
             <button type="button" onClick={() => openAuth("login")}
               className="min-h-10 rounded-xl border border-line px-2.5 text-xs font-semibold text-slate-100 transition hover:bg-elevated sm:px-4 sm:text-sm">Sign in</button>
             <button type="button" onClick={() => openAuth("signup")}
               className="hidden min-h-10 rounded-xl bg-primary px-4 text-sm font-bold text-slate-950 transition hover:bg-green-400 md:inline-flex md:items-center">Create account</button>
           </>}
+          <button popoverTarget="mobile-menu" className="grid size-10 place-items-center md:hidden" aria-label="Site menu"><Menu /></button>
+          <div popover="auto" id="mobile-menu" className="more-list">
+            <div className="flex items-center gap-2 px-4 py-3 text-sm"><ConnectionIndicator /></div>
+            {!user && <button onClick={event => { event.currentTarget.parentElement?.hidePopover(); openAuth("signup"); }}>Create account</button>}
+            <button popoverTarget="mobile-menu" popoverTargetAction="hide" onClick={() => document.getElementById("match-panel")?.scrollIntoView()}>Match content</button>
+          </div>
         </div>
       </div>
       {compact && score && (

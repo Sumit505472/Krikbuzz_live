@@ -13,11 +13,10 @@ export function deliveryLabel(ball: Ball) {
 }
 
 function badgeStyle(ball: Ball) {
-  if (ball.isWicket) return "border-red-400/60 bg-danger/25 text-red-300";
-  if (ball.extraType === "NO_BALL") return "border-orange-400/50 bg-orange-500/20 text-orange-300";
+  if (ball.isWicket) return "border-red-400/60 bg-danger/55 text-white";
   if (ball.extraType) return "border-amber-400/50 bg-amber-400/15 text-amber-300";
-  if (ball.batterRuns === 4) return "border-blue-400/75 bg-accent/30 text-blue-200";
-  if (ball.batterRuns === 6) return "border-violet-400/70 bg-purple/35 text-violet-200";
+  if (ball.batterRuns === 4) return "border-blue-400/75 bg-accent/65 text-white";
+  if (ball.batterRuns === 6) return "border-violet-400/70 bg-purple/60 text-white";
   if (ball.batterRuns === 0) return "border-slate-600/70 bg-slate-700/40 text-slate-300";
   return "border-slate-500/50 bg-slate-600/60 text-white";
 }

@@ -1,28 +1,40 @@
 import { prisma } from "../config/prisma.js";
-import { summaryQueue } from "./summary.queue.js";
+import { repairSummaryOutboxes } from "../services/summaryOutbox.service.js";
+import { aiJobId, dispatchFilter, nextCheck, reuseJob } from "./aiQueue.js";
+import { getSummaryQueue } from "./summary.queue.js";
 
-export async function dispatchPendingSummaryJobs(limit = 500): Promise<number> {
-  const pending = await prisma.summaryOutbox.findMany({
-    where: { status: "PENDING", availableAt: { lte: new Date() } },
-    orderBy: { createdAt: "asc" },
-    take: limit,
+export async function dispatchPendingSummaryJobs(limit = 100, matchId?: string, recover = false) {
+  if (recover) await repairSummaryOutboxes(matchId);
+  const rows = await prisma.summaryOutbox.findMany({
+    where: { matchId, ...dispatchFilter(recover) },
+    include: { summary: { select: { asOfSequence: true, status: true } } },
+    orderBy: { availableAt: "asc" }, take: limit,
   });
   let dispatched = 0;
-  for (const job of pending) {
-    const inningsKey = job.inningsId ?? "match";
-    await summaryQueue.add("generate-summary", {
-      summaryId: job.summaryId,
-      outboxId: job.id,
-      matchId: job.matchId,
-      inningsId: job.inningsId,
-      type: job.type,
-      asOfSequence: 0,
-    }, { jobId: `ai-summary:${job.matchId}:${job.type}:${inningsKey}:${job.summaryId}` });
-    await prisma.summaryOutbox.updateMany({
-      where: { id: job.id, status: "PENDING" },
-      data: { status: "QUEUED" },
+  for (const row of rows) {
+    const { id, matchId, summaryId, type, inningsId, summary } = row;
+    if (summary.status === "COMPLETED") {
+      await prisma.summaryOutbox.update({ where: { id }, data: { status: "COMPLETED" } });
+      continue;
+    }
+    const queue = getSummaryQueue();
+    const jobId = aiJobId("summary", id);
+    const claim = { id, status: row.status, attempts: row.attempts };
+    const exists = recover && await reuseJob(await queue.getJob(jobId), async () =>
+      await prisma.summaryOutbox.count({
+        where: { ...claim, summary: { status: { in: ["PENDING", "PROCESSING"] } } },
+      }) > 0);
+    if (!exists) {
+      await queue.add("generate-summary", {
+        summaryId, outboxId: id, matchId, inningsId, type, asOfSequence: summary.asOfSequence,
+      }, { jobId });
+    }
+    // A fast worker may already have claimed or completed this row.
+    const updated = await prisma.summaryOutbox.updateMany({
+      where: claim,
+      data: { status: row.status === "PROCESSING" && exists ? "PROCESSING" : "QUEUED", availableAt: nextCheck() },
     });
-    dispatched += 1;
+    if (!exists) dispatched += updated.count;
   }
   return dispatched;
 }

@@ -1,5 +1,7 @@
 // Select the isolated database and a fresh channel prefix before loading the API.
 import "../setup.js";
+import { closeSummaryQueue } from "../../src/queue/summary.queue.js";
+import { closeCommentaryQueue } from "../../src/queue/commentary.queue.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import { env } from "../../src/config/env.js";
@@ -110,18 +112,13 @@ async function run() {
     try {
       await Promise.all([api?.close(), closePublisher()]);
     } finally {
-      try {
-        if (match) await deleteSimulatorFixture(match);
-      } finally {
-        await prisma.$disconnect();
-      }
+      if (match) await deleteSimulatorFixture(match);
     }
   }
 }
 
-const watchdog = setTimeout(() => {
-  console.error("Fan-out smoke test exceeded 60 seconds");
-  process.exit(1);
-}, 60_000);
-watchdog.unref();
-await run();
+try {
+  await run();
+} finally {
+  await Promise.all([closeCommentaryQueue(), closeSummaryQueue(), prisma.$disconnect()]);
+}

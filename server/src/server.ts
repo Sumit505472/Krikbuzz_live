@@ -4,6 +4,8 @@ import { connectDatabase, disconnectDatabase } from "./config/prisma.js";
 import { env } from "./config/env.js";
 import { connectRedis, disconnectRedis } from "./config/redis.js";
 import { closePublisher } from "./realtime/publisher.js";
+import { closeSummaryQueue } from "./queue/summary.queue.js";
+import { closeCommentaryQueue } from "./queue/commentary.queue.js";
 import { withTimeout } from "./utils/withTimeout.js";
 import { attachWebSocketHub, type WebSocketHub } from "./websocket/hub.js";
 
@@ -102,7 +104,7 @@ async function shutdown(signal: string): Promise<void> {
     }
 
     try {
-      await Promise.all([closePublisher(), disconnectRedis()]);
+      await Promise.all([closePublisher(), disconnectRedis(), closeSummaryQueue(), closeCommentaryQueue()]);
     } catch (error) {
       console.error(`Redis shutdown failed (${getErrorName(error)})`);
       process.exitCode = 1;

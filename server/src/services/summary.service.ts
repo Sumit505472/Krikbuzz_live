@@ -28,10 +28,12 @@ const narrativeSchema = z.strictObject({
 });
 
 export async function buildDeterministicSummary(matchId: string, inningsId?: string) {
-  const scorecard = await getCurrentScorecard(matchId);
   const innings = inningsId
-    ? await prisma.innings.findUnique({ where: { id: inningsId }, select: { inningsNumber: true } })
+    ? await prisma.innings.findUniqueOrThrow({
+        where: { id: inningsId, matchId }, select: { inningsNumber: true, matchRunId: true },
+      })
     : null;
+  const scorecard = await getCurrentScorecard(matchId, innings?.matchRunId);
   const selected = innings
     ? scorecard.innings.find((inning) => inning.inningsNumber === innings.inningsNumber)
     : scorecard.innings.at(-1);
@@ -49,8 +51,8 @@ export async function buildDeterministicSummary(matchId: string, inningsId?: str
   const headline = `${selected.battingTeam.name} finish on ${selected.summary.totalRuns}/${selected.summary.wickets}`;
   const overview = `${selected.battingTeam.name} scored ${selected.summary.totalRuns} runs for ${selected.summary.wickets} wickets in ${overs} overs at a run rate of ${selected.summary.runRate.toFixed(2)}.`;
   const conclusion = selected.summary.target === null
-    ? "The innings has concluded."
-    : `${selected.battingTeam.name} set a target of ${selected.summary.target - 1} runs.`;
+    ? `${selected.bowlingTeam.name} need ${selected.summary.totalRuns + 1} to win.`
+    : `The target was ${selected.summary.target} runs.`;
 
   return {
     headline,
@@ -81,37 +83,35 @@ export async function buildDeterministicSummary(matchId: string, inningsId?: str
   };
 }
 
-export async function buildMatchDeterministicSummary(matchId: string) {
-  const scorecard = await getCurrentScorecard(matchId);
-  const match = await prisma.match.findUnique({
-    where: { id: matchId },
-    include: {
-      teamA: { select: { id: true, name: true, abbreviation: true } },
-      teamB: { select: { id: true, name: true, abbreviation: true } },
-      matchRuns: {
-        orderBy: { runNumber: "desc" },
-        take: 1,
-        include: {
-          winner: { select: { id: true, name: true, abbreviation: true } },
-        },
-      },
+export async function buildMatchDeterministicSummary(matchId: string, asOfSequence: number) {
+  // Legacy final summaries have no inningsId. The committed final ball
+  // identifies the completed run even when the simulator has already looped.
+  const run = await prisma.matchRun.findFirstOrThrow({
+    where: {
+      matchId,
+      innings: { some: { overs: { some: { balls: { some: { matchId, seq: asOfSequence } } } } } },
+    },
+    select: {
+      id: true, status: true,
+      winner: { select: { id: true, name: true, abbreviation: true } },
     },
   });
-  if (!match) throw new AppError("Match not found", 404);
+  if (run.status !== "COMPLETED") throw new AppError("Summary run is incomplete", 409);
+  const scorecard = await getCurrentScorecard(matchId, run.id);
 
   const first = scorecard.innings[0];
   const second = scorecard.innings[1];
-  const winner = match.matchRuns[0]?.winner;
+  const winner = run.winner;
   const margin = first && second
     ? winner?.id === first.battingTeam.id
       ? `${first.summary.totalRuns - second.summary.totalRuns} runs`
       : winner?.id === second.battingTeam.id
         ? `${10 - second.summary.wickets} wickets`
-        : "Match tied or no winner"
+        : "Match tied"
     : "Result unavailable";
 
   return {
-    headline: winner ? `${winner.name} win the match by ${margin}` : "Match result unavailable",
+    headline: winner ? `${winner.name} win the match by ${margin}` : "Match tied",
     overview: first && second
       ? `${first.battingTeam.name} scored ${first.summary.totalRuns}/${first.summary.wickets}. ${second.battingTeam.name} finished on ${second.summary.totalRuns}/${second.summary.wickets}.`
       : "The complete two-innings match result is not yet available.",
@@ -124,13 +124,14 @@ export async function buildMatchDeterministicSummary(matchId: string) {
         title: `${second.battingTeam.name} chase`,
         description: `${second.summary.totalRuns}/${second.summary.wickets} from ${second.summary.overs} overs.`,
       }] : []),
+      { title: "Result", description: winner ? `${winner.name} won by ${margin}.` : "Match tied." },
     ],
     turningPoints: [],
     conclusion: winner
       ? `${winner.name} win by ${margin}.`
-      : "The match ended with no confirmed winning team.",
+      : "The scores finished level.",
     statistics: {
-      matchStatus: match.status,
+      matchStatus: run.status,
       winner,
       margin,
       innings: scorecard.innings,

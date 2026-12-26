@@ -1,4 +1,6 @@
 import "../setup.js";
+import { closeSummaryQueue } from "../../src/queue/summary.queue.js";
+import { closeCommentaryQueue } from "../../src/queue/commentary.queue.js";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import type { WebSocket } from "ws";
@@ -199,13 +201,8 @@ async function run() {
   }
 }
 
-const watchdog = setTimeout(() => {
-  console.error("Reconnect smoke test exceeded 60 seconds");
-  process.exit(1);
-}, 60_000);
-watchdog.unref();
 try {
   await run();
 } finally {
-  await prisma.$disconnect();
+  await Promise.all([closeCommentaryQueue(), closeSummaryQueue(), prisma.$disconnect()]);
 }

@@ -20,7 +20,7 @@ export function ScoreMetrics({ remaining, needed }: { remaining: number | null; 
     <dl className="score-metrics mt-5 flex items-start divide-x divide-slate-600/60">
       {metrics.map(([label, value]) => (
         <div className="px-3 first:pl-0 last:pr-0 sm:px-6" key={label}>
-          <dt className="text-[11px] font-medium text-slate-300 sm:text-[13px]">{label}</dt>
+          <dt className="text-[11px] font-medium text-slate-300 sm:text-[13px]">{label === "Projected (est.)" ? <>Projected<span className="sr-only"> (est.)</span></> : label}</dt>
           <dd className="mt-0.5 text-lg font-semibold tracking-tight sm:text-[22px]">{value ?? "—"}</dd>
         </div>
       ))}

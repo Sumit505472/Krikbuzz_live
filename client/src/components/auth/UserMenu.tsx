@@ -41,7 +41,7 @@ export function UserMenu() {
         <span className="hidden max-w-32 truncate text-sm font-semibold sm:block">{user.name}</span>
         <ChevronDown aria-hidden="true" size={15} className={`hidden text-muted transition sm:block ${open ? "rotate-180" : ""}`} />
       </button>
-      {open && <div role="menu" aria-label="Account" className="absolute right-0 top-[calc(100%+10px)] z-30 w-[min(18rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-line bg-[#111827] p-2 shadow-2xl">
+      {open && <div role="menu" aria-label="Account" className="absolute -right-11 md:right-0 top-[calc(100%+10px)] z-30 w-[min(18rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-line bg-panel p-2 shadow-2xl">
         <div className="border-b border-line px-3 py-3">
           <p className="truncate text-sm font-bold text-white">{user.name}</p>
           <p className="mt-1 truncate text-xs text-muted">{user.email}</p>
