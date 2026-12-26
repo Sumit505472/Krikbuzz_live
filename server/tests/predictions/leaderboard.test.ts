@@ -1,5 +1,7 @@
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { Request, Response } from "express";
+import { getLeaderboardController } from "../../src/controllers/leaderboard.controller.js";
 import app from "../../src/app.js";
 import { prisma } from "../../src/config/prisma.js";
 import { getLeaderboardUpdate } from "../../src/services/leaderboard.service.js";
@@ -7,6 +9,15 @@ import { ensureActiveMatchRun } from "../../src/simulator/matchLifecycle.service
 import { predictionFixture } from "./fixture.js";
 
 describe("current game standings", () => {
+  it("releases the standings cursor when a client disconnects before writing", async () => {
+    const f = await predictionFixture(2, 2);
+    const response = { type: vi.fn(), destroyed: true, write: vi.fn(), end: vi.fn() };
+    await getLeaderboardController({ params: { id: f.matchId } } as unknown as Request, response as unknown as Response, vi.fn());
+    expect(response.write).not.toHaveBeenCalled();
+    expect(response.end).not.toHaveBeenCalled();
+    await request(app).get(f.url + "/leaderboard").expect(200);
+  });
+
   it("returns empty standings and zero stats without participation, rejects unknown matches", async () => {
     const f = await predictionFixture(2, 2);
     const url = f.url + "/leaderboard";

@@ -497,16 +497,6 @@ export async function simulateNextDelivery(
         inningsCompleted: deliveryResult.isInningsCompleted,
       });
 
-      await transaction.ball.update({
-        where: { id: ball.id },
-        data: {
-          commentary: deterministicCommentary,
-          commentaryStatus: CommentaryStatus.PENDING,
-          commentarySource: "DETERMINISTIC",
-          commentaryUpdatedAt: now,
-        },
-      });
-
       const aiMode = env.AI_COMMENTARY_MODE;
       const eligible = aiMode === "ALL_EVENTS" || (
         aiMode === "KEY_EVENTS" &&
@@ -519,7 +509,18 @@ export async function simulateNextDelivery(
           inningsCompleted: deliveryResult.isInningsCompleted,
         })
       );
-      if (isAiCommentaryEnabled(aiMode) && eligible) {
+      const needsGeneration = isAiCommentaryEnabled(aiMode) && eligible;
+      await transaction.ball.update({
+        where: { id: ball.id },
+        data: {
+          commentary: deterministicCommentary,
+          commentaryStatus: needsGeneration ? CommentaryStatus.PENDING : CommentaryStatus.GENERATED,
+          commentarySource: "DETERMINISTIC",
+          commentaryUpdatedAt: now,
+        },
+      });
+
+      if (needsGeneration) {
         await transaction.commentaryOutbox.upsert({
           where: { ballId: ball.id },
           create: {

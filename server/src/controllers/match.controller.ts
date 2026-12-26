@@ -100,7 +100,8 @@ export const askMatchController: RequestHandler = async (
     throw new AppError("Too many match assistant questions. Please try again later.", 429, "AI_ASK_RATE_LIMITED");
   }
 
-  response.status(200).json(await askMatchAssistant(matchId, body.data.question));
+  const result = await askMatchAssistant(matchId, body.data.question);
+  response.status(200).json(request.route.path === "/:id/ask" ? { answer: result.answer } : result);
 };
 
 export const getMatchSummariesController: RequestHandler = async (
@@ -112,12 +113,17 @@ export const getMatchSummariesController: RequestHandler = async (
   if (!match) throw new AppError("Match not found", 404);
   const summaries = await prisma.matchSummary.findMany({
     where: { matchId },
+    include: { innings: { select: { matchRunId: true, matchRun: { select: { runNumber: true } } } } },
     orderBy: [{ asOfSequence: "asc" }, { type: "asc" }],
   });
+  // Legacy finals have no inningsId. They share the second innings' closing delivery.
+  const runs = new Map(summaries.filter(row => row.innings).map(row => [row.asOfSequence, row.innings]));
   response.status(200).json({
     matchId,
     summaries: summaries.map((summary) => ({
       id: summary.id,
+      matchRunId: runs.get(summary.asOfSequence)?.matchRunId ?? null,
+      runNumber: runs.get(summary.asOfSequence)?.matchRun.runNumber ?? null,
       matchId: summary.matchId,
       inningsId: summary.type === "MATCH" ? null : summary.inningsId,
       type: summary.type,

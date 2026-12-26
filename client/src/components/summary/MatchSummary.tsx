@@ -1,7 +1,7 @@
 import { Sparkles } from "lucide-react";
 import { useGetSummariesQuery } from "../../services/matchApi";
 
-export function MatchSummaryPanel({ matchId }: { matchId: string }) {
+export function MatchSummaryPanel({ matchId, runId }: { matchId: string; runId?: string | null }) {
   const { data, isLoading, isError, refetch } = useGetSummariesQuery(matchId, { refetchOnMountOrArgChange: true });
 
   if (isLoading) return <section className="panel p-5" role="status">Loading match insights...</section>;
@@ -25,7 +25,9 @@ export function MatchSummaryPanel({ matchId }: { matchId: string }) {
         <section key={summary.id} className="panel overflow-hidden">
           <div className="panel-heading">
             <Sparkles aria-hidden="true" className="text-primary" size={18} />
-            <h2>{summary.type === "MATCH" ? "Match Summary" : summary.type === "INNINGS_1" ? "1st Innings Summary" : "2nd Innings Summary"}</h2>
+            <h2>{summary.runNumber && <span className="mr-2 text-sm text-muted">
+              {summary.matchRunId === runId ? "Current" : "Previous"} run {summary.runNumber}
+            </span>}{summary.type === "MATCH" ? "Match Summary" : summary.type === "INNINGS_1" ? "1st Innings Summary" : "2nd Innings Summary"}</h2>
             <span className="ml-auto rounded-full border border-line px-2 py-1 text-[10px] font-bold uppercase text-muted">
               {summary.status === "COMPLETED" ? summary.source : summary.status}
             </span>

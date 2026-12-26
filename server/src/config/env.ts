@@ -12,6 +12,7 @@ const envSchema = z.object({
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
   REDIS_CHANNEL_PREFIX: z.string().regex(/^[\w:-]+$/).default("krikbuzz"),
+  AI_OUTBOX_START_AT: z.iso.datetime().optional(),
   GEMINI_API_KEY: z.string().trim().optional(),
   GEMINI_MODEL: z.string().trim().optional(),
   GEMINI_TIMEOUT_MS: z.coerce.number().int().positive().max(120_000).default(8_000),
@@ -52,3 +53,19 @@ if (!parsedEnv.success) {
 }
 
 export const env = parsedEnv.data;
+
+if (env.NODE_ENV === "production") {
+  const origin = new URL(env.CLIENT_URL);
+  if (origin.protocol !== "https:" || origin.origin !== env.CLIENT_URL) {
+    throw new Error("CLIENT_URL must be an HTTPS origin in production");
+  }
+  if (env.JWT_SECRET.startsWith("replace-with-") || env.JWT_SECRET.trim().length < 32) {
+    throw new Error("Configure a private JWT_SECRET in production");
+  }
+  if (!env.AI_OUTBOX_START_AT || Date.parse(env.AI_OUTBOX_START_AT) > Date.now()) {
+    throw new Error("Set a fixed AI_OUTBOX_START_AT at or before production initialization");
+  }
+  if (env.SIMULATION_MATCH_ID !== "demo" || env.SIMULATION_INTERVAL_MS > 3000) {
+    throw new Error("Production requires demo at intervals of at most 3000ms");
+  }
+}

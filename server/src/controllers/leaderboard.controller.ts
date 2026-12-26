@@ -12,19 +12,30 @@ function parseMatchId(params: unknown): string {
 export const getLeaderboardController: RequestHandler = async (request, response) => {
   const matchId = parseMatchId(request.params);
   response.type("json");
+  const disconnected = new Error("Standings client disconnected");
   try {
     await streamLeaderboard(matchId, async (matchRunId, entries) => {
+      // Throwing unwinds the transaction and releases the cursor immediately.
+      if (response.destroyed) throw disconnected;
       const prefix = response.headersSent
         ? (entries.length ? "," : "")
         : `{"matchId":${JSON.stringify(matchId)},"matchRunId":${JSON.stringify(matchRunId)},"leaderboard":[`;
       const chunk = prefix + entries.map((entry) => JSON.stringify(entry)).join(",");
       if (!chunk) return;
       await new Promise<void>((resolve, reject) => {
-        response.write(chunk, (error) => error ? reject(error) : resolve());
+        response.write(chunk, (error) => {
+          if (!error) return resolve();
+          const code = (error as NodeJS.ErrnoException).code;
+          if (response.destroyed && (code === "ERR_STREAM_DESTROYED" || code === "ECONNRESET" || code === "EPIPE")) {
+            return reject(disconnected);
+          }
+          reject(error);
+        });
       });
     });
-    response.end("]}");
+    if (!response.destroyed) response.end("]}");
   } catch (error) {
+    if (error === disconnected) return;
     if (!response.headersSent) throw error;
     // A partial JSON document cannot be replaced with a success or error body.
     console.error("[LEADERBOARD] Standings stream interrupted");

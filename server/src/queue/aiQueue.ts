@@ -8,8 +8,11 @@ export function aiJobId(kind: "commentary" | "summary", outboxId: string): strin
   return `${kind}-${Buffer.from(outboxId).toString("base64url")}`;
 }
 
-// Keep existing production queue keys. Tests must never consume local development jobs.
-export const queuePrefix = env.NODE_ENV === "test" ? env.REDIS_CHANNEL_PREFIX : "bull";
+// Preserve development keys. Never consume development jobs from a production worker.
+export const queuePrefix = env.NODE_ENV === "production" ? `production:${env.REDIS_CHANNEL_PREFIX}`
+  : env.NODE_ENV === "test" ? env.REDIS_CHANNEL_PREFIX : "bull";
+
+export const outboxStart = env.NODE_ENV === "production" ? new Date(env.AI_OUTBOX_START_AT!) : undefined;
 
 export function createProducer<Data>(name: string, attempts: number) {
   let queue: Queue<Data> | undefined;
@@ -55,6 +58,7 @@ export async function reuseJob(job: Job | undefined, stillOutstanding: () => Pro
 export function dispatchFilter(recover: boolean) {
   const statuses: CommentaryOutboxStatus[] = recover ? ["PENDING", "QUEUED", "PROCESSING"] : ["PENDING"];
   return {
+    ...(outboxStart && { createdAt: { gte: outboxStart } }),
     availableAt: { lte: new Date() },
     status: { in: statuses },
   };

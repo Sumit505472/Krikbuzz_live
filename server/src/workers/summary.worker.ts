@@ -1,7 +1,7 @@
 import type { Job } from "bullmq";
 import { prisma } from "../config/prisma.js";
 import { env } from "../config/env.js";
-import { nextCheck } from "../queue/aiQueue.js";
+import { nextCheck, outboxStart } from "../queue/aiQueue.js";
 import { dispatchPendingSummaryJobs } from "../queue/summary.dispatch.js";
 import { AI_SUMMARY_QUEUE_NAME, closeSummaryQueue, type SummaryJobData } from "../queue/summary.queue.js";
 import {
@@ -15,6 +15,7 @@ async function processSummary(job: Job<SummaryJobData>) {
     where: { id: job.data.outboxId }, include: { summary: true },
   });
   if (!row || row.summaryId !== job.data.summaryId) throw new Error("Summary outbox mismatch");
+  if (outboxStart && row.summary.createdAt < outboxStart) return;
   if (row.status === "COMPLETED" || row.status === "FAILED") return;
   if (row.summary.status === "COMPLETED") {
     await prisma.summaryOutbox.update({ where: { id: row.id }, data: { status: "COMPLETED" } });
@@ -64,7 +65,9 @@ async function processSummary(job: Job<SummaryJobData>) {
         data: {
           status: "COMPLETED", source,
           headline: narrative.headline, overview: narrative.overview,
-          keyHighlights: narrative.keyHighlights, turningPoints: narrative.turningPoints,
+          keyHighlights: type !== "MATCH" && narrative.keyHighlights.length !== 3
+            ? facts.keyHighlights : narrative.keyHighlights,
+          turningPoints: narrative.turningPoints,
           conclusion: narrative.conclusion, statistics: facts.statistics,
           model: source === "AI" ? env.GEMINI_MODEL : null,
         },

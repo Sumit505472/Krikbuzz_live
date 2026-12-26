@@ -1,3 +1,4 @@
+import { outboxStart } from "../queue/aiQueue.js";
 import { prisma } from "../config/prisma.js";
 import type { Prisma, SummaryType } from "../generated/prisma/client.js";
 
@@ -28,17 +29,18 @@ export async function stageSummary(
 // Earlier scoring versions omitted the second innings outbox and reused a
 // single nullable MATCH row. Preserve its ID and resolve its run by sequence.
 export async function repairSummaryOutboxes(matchId?: string) {
+  const period = outboxStart && { createdAt: { gte: outboxStart } };
   // Old workers wrote these statuses separately. Keep the persisted attempt
   // count so an exhausted job can only produce the deterministic fallback.
   await prisma.summaryOutbox.updateMany({
     where: {
-      matchId, status: { in: ["COMPLETED", "FAILED"] },
+      ...period, matchId, status: { in: ["COMPLETED", "FAILED"] },
       summary: { status: { in: ["PENDING", "PROCESSING"] } },
     },
     data: { status: "PENDING", availableAt: new Date() },
   });
   const missing = await prisma.matchSummary.findMany({
-    where: { matchId, status: { in: ["PENDING", "PROCESSING"] }, outbox: null },
+    where: { ...period, matchId, status: { in: ["PENDING", "PROCESSING"] }, outbox: null },
     orderBy: { createdAt: "asc" }, take: 100,
     select: { id: true, matchId: true, inningsId: true, type: true, asOfSequence: true },
   });

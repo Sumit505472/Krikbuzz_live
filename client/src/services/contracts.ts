@@ -28,6 +28,8 @@ export interface MatchAssistantAnswer {
 }
 
 export interface MatchSummaryRecord {
+  matchRunId?: string | null;
+  runNumber?: number | null;
   id: string;
   matchId: string;
   inningsId: string | null;

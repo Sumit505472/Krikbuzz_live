@@ -37,6 +37,12 @@ afterAll(async () => {
 });
 
 describe("native /ws upgrade", () => {
+  it("rejects a cross-origin browser upgrade before joining a room", async () => {
+    await expect(api.connect(`/ws?matchId=${match.matchId}`, { origin: "https://untrusted.invalid" }))
+      .rejects.toThrow("403");
+    expect(api.hub.clients.size).toBe(0);
+  });
+
   it("serves HTTP and tracks the default and explicit cursor through replay", async () => {
     await request(api.server).get("/api/health").expect(200, { status: "ok" });
     await api.connect(`/ws?matchId=${match.matchId}`);

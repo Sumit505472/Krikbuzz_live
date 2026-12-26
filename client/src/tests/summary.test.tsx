@@ -8,6 +8,8 @@ vi.mock("../services/matchApi", () => ({
       matchId: "demo",
       summaries: [{
         id: "summary-1",
+        runNumber: 1,
+        matchRunId: "first",
         matchId: "demo",
         inningsId: null,
         type: "MATCH",
@@ -34,6 +36,11 @@ vi.mock("../services/matchApi", () => ({
 import { MatchSummaryPanel } from "../components/summary/MatchSummary";
 
 describe("match summaries", () => {
+  it("distinguishes archived summaries after the simulator starts a new run", () => {
+    const html = renderToStaticMarkup(<MatchSummaryPanel matchId="demo" runId="second" />);
+    expect(html).toContain("Previous run 1");
+  });
+
   it("renders deterministic match summary and turning-point timeline", () => {
     const html = renderToStaticMarkup(<MatchSummaryPanel matchId="demo" />);
     expect(html).toContain("Match Summary");

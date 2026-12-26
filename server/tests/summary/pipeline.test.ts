@@ -92,6 +92,36 @@ describe("AI pipelines with real Redis and PostgreSQL", () => {
     expect(provider).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps ordinary key-mode deliveries deterministic and queues only eligible balls", async () => {
+    env.AI_COMMENTARY_MODE = "KEY_EVENTS";
+    const dot = await simulateNextDelivery(matchId, { delivery: { type: "RUNS", batterRuns: 0 } });
+    expect(dot.event).toMatchObject({ commentarySource: "DETERMINISTIC", commentaryStatus: "GENERATED" });
+    expect(dot.event.commentary).toBeTruthy();
+    await simulateNextDelivery(matchId, { delivery: six });
+    env.AI_COMMENTARY_MODE = "OFF";
+    await simulateNextDelivery(matchId, { delivery: six });
+    expect(await prisma.commentaryOutbox.findMany({ where: { matchId }, select: { seq: true } })).toEqual([{ seq: 2 }]);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("returns only the official answer field on the public challenge route", async () => {
+    await innings();
+    const ask = (question: string) => request(app).post(`/api/matches/${matchId}/ask`).send({ question });
+    expect((await ask("Who is the top scorer?").expect(200)).body).toEqual({ answer: expect.stringContaining("36 runs") });
+    await ask("").expect(400);
+  });
+
+  it("rejects fabricated figures before caching model prose", async () => {
+    await innings();
+    provider.mockResolvedValue({ answer: "They need 999 runs.", category: "MATCH_ANALYSIS", evidence: [], isAnalysis: true });
+    for (let i = 0; i < 2; i++) {
+      const result = await request(app).post(`/api/matches/${matchId}/ai/ask`).send({ question: "Analyse the match situation" }).expect(200);
+      expect(result.body.answer).not.toContain("999");
+      expect(result.body.source).toBe("DETERMINISTIC");
+    }
+    expect(provider).toHaveBeenCalledTimes(2);
+  });
+
   it("reproduces the prohibited ID and generates stable, distinct colon-free keys", async () => {
     const queue = getSummaryQueue();
     await expect(queue.add("invalid", {
@@ -116,6 +146,7 @@ describe("AI pipelines with real Redis and PostgreSQL", () => {
     await vi.waitFor(async () => expect((await rows())[0].status).toBe("COMPLETED"), retry);
     await expect(dispatchPendingSummaryJobs(10, matchId, true)).resolves.toBe(0);
     expect(provider).toHaveBeenCalledTimes(1);
+    expect((await rows())[0].keyHighlights).toHaveLength(3);
     expect((await rows())[0]).toMatchObject({ source: "AI", outbox: { attempts: 1, status: "COMPLETED" } });
   }, 12000);
 
@@ -149,6 +180,8 @@ describe("AI pipelines with real Redis and PostgreSQL", () => {
     expect((await rows()).map((s) => s.outbox?.attempts)).toEqual([2, 1, 1]);
     const response = await request(app).get(`/api/matches/${matchId}/summaries`).expect(200);
     expect(response.body.summaries[2]).toMatchObject({ type: "MATCH", inningsId: null });
+    expect(response.body.summaries[0].matchRunId).toBeTruthy();
+    expect(response.body.summaries[2].matchRunId).toBe(response.body.summaries[0].matchRunId);
     expect(provider).not.toHaveBeenCalled();
   }, 15000);
 
@@ -221,6 +254,7 @@ describe("AI pipelines with real Redis and PostgreSQL", () => {
     expect(provider).toHaveBeenCalledTimes(3);
     const contexts = provider.mock.calls.map(([args]) => JSON.parse(args.contents));
     expect(contexts.find((c) => c.deliveryNumber === 1).recentDeliveries).toHaveLength(1);
+    expect(contexts.every(c => c.recentDeliveries.length === 1)).toBe(true);
     expect(await prisma.ball.count({ where: { matchId, commentarySource: "AI" } })).toBe(2);
   }, 12000);
 

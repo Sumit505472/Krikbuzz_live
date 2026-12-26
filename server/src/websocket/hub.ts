@@ -62,6 +62,10 @@ export async function attachWebSocketHub(server: Server, options: HubOptions = {
     const url = request.url ?? "";
     const path = url.split("?", 1)[0];
     if (path !== "/ws") return rejectUpgrade(socket, 404);
+    // Native clients may omit Origin. Browsers must come from the configured UI.
+    if (request.headers.origin !== undefined && request.headers.origin !== new URL(env.CLIENT_URL).origin) {
+      return rejectUpgrade(socket, 403);
+    }
     const query = parseQuery(url.slice(path.length + 1));
     if (!query || request.headers.upgrade?.toLowerCase() !== "websocket") {
       return rejectUpgrade(socket, 400);

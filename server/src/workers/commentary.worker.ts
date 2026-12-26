@@ -1,7 +1,7 @@
 import type { Job } from "bullmq";
 import { prisma } from "../config/prisma.js";
 import { env } from "../config/env.js";
-import { nextCheck } from "../queue/aiQueue.js";
+import { nextCheck, outboxStart } from "../queue/aiQueue.js";
 import { dispatchPendingCommentaryJobs } from "../queue/commentary.dispatch.js";
 import { AI_COMMENTARY_QUEUE_NAME, closeCommentaryQueue, type AiCommentaryJobData } from "../queue/commentary.queue.js";
 import { generateAiCommentary } from "../services/commentary.service.js";
@@ -11,6 +11,7 @@ import { runStandalone, startWorker } from "./runtime.js";
 async function processCommentary(job: Job<AiCommentaryJobData>) {
   const row = await prisma.commentaryOutbox.findUnique({ where: { id: job.data.outboxId } });
   if (!row || row.ballId !== job.data.ballId) throw new Error("Commentary outbox mismatch");
+  if (outboxStart && row.createdAt < outboxStart) return;
   if (row.status === "COMPLETED" || row.status === "FAILED") return;
   const ball = await prisma.ball.findUnique({
     where: { id: job.data.ballId },
@@ -66,19 +67,6 @@ async function processCommentary(job: Job<AiCommentaryJobData>) {
       (oversPerInnings?.oversPerInnings ?? 20) * 6 - ball.legalBallsAfter,
       0,
     );
-    const recent = await prisma.ball.findMany({
-      where: { over: { inningsId: innings.id }, seq: { lte: ball.seq } },
-      orderBy: { seq: "desc" },
-      take: 12,
-      select: {
-        seq: true,
-        batterRuns: true,
-        extraRuns: true,
-        isWicket: true,
-        scoreAfter: true,
-      },
-    });
-
     const commentary = await generateAiCommentary({
       matchId: ball.matchId,
       inningsId: innings.id,
@@ -98,7 +86,11 @@ async function processCommentary(job: Job<AiCommentaryJobData>) {
       score: `${ball.scoreAfter}/${ball.wicketsAfter}`,
       target: innings.target,
       ballsRemaining,
-      recentDeliveries: recent.reverse(),
+      // Keep the prompt shape while restricting context to this committed delivery.
+      recentDeliveries: [{
+        seq: ball.seq, batterRuns: ball.batterRuns, extraRuns: ball.extraRuns,
+        isWicket: ball.isWicket, scoreAfter: ball.scoreAfter,
+      }],
     });
     const saved = await prisma.$transaction(async (tx) => {
       const result = await tx.commentaryOutbox.updateMany({

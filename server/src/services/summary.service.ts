@@ -149,14 +149,14 @@ export async function generateSummaryNarrative(
     systemInstruction: `Explain only the supplied deterministic cricket summary context.
 Do not invent scores, wickets, player names, partnerships, events, winning margins or records.
 Use eventId only from the supplied verifiedEventIds list. If no verified event is applicable,
-return an empty turningPoints array. Output concise factual narrative.`,
+return an empty turningPoints array. Output concise factual narrative with exactly three key highlights.`,
     contents: JSON.stringify({ context, verifiedEventIds }),
     responseJsonSchema: {
       type: "object",
       properties: {
         headline: { type: "string", minLength: 1, maxLength: 160 },
         overview: { type: "string", minLength: 1, maxLength: 1200 },
-        keyHighlights: { type: "array", minItems: 1, maxItems: 6, items: {
+        keyHighlights: { type: "array", minItems: 3, maxItems: 3, items: {
           type: "object",
           properties: {
             title: { type: "string", minLength: 1, maxLength: 80 },

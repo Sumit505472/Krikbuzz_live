@@ -9,6 +9,10 @@ import { closeCommentaryQueue } from "./queue/commentary.queue.js";
 import { withTimeout } from "./utils/withTimeout.js";
 import { attachWebSocketHub, type WebSocketHub } from "./websocket/hub.js";
 
+if (env.NODE_ENV === "production" && (!env.GEMINI_API_KEY || !env.GEMINI_MODEL)) {
+  throw new Error("Production moderation requires Gemini configuration");
+}
+
 const server = createServer(app);
 const SHUTDOWN_TIMEOUT_MS = 15_000;
 

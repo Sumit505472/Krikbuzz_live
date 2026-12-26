@@ -112,7 +112,7 @@ export function MatchPage() {
               <AnalyticsPanel key={run} />
             </Suspense>
           ) : tab === "Assistant" ? <MatchAssistant assistant={assistant} /> :
-            tab === "Summary" ? <MatchSummaryPanel matchId={match?.id ?? "demo"} /> :
+            tab === "Summary" ? <MatchSummaryPanel runId={matchRunId} matchId={match?.id ?? "demo"} /> :
             tab === "Scorecard" ? <Scorecard key={run} card={card.data} wickets={card.wickets}
             activeInnings={innings} activeBatters={[striker?.id, nonStriker?.id].filter((id): id is string => !!id)}
             activeBowlerId={currentBowler?.id ?? null} loading={card.loading}
