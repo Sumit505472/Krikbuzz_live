@@ -6,13 +6,8 @@ const apiConnectionOptions: RedisOptions = {
   connectTimeout: 3_000,
   commandTimeout: 3_000,
   maxRetriesPerRequest: 3,
-  retryStrategy: (attempt) => {
-    if (attempt > 3) {
-      return null;
-    }
-
-    return Math.min(attempt * 250, 1_000);
-  },
+  // Bound each command, but keep reconnecting after a Redis container restart.
+  retryStrategy: (attempt) => Math.min(attempt * 250, 5_000),
 };
 
 export function createRedisClient(options: RedisOptions = {}): Redis {

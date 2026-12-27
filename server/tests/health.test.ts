@@ -1,10 +1,33 @@
 import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
-import app from "../src/app.js";
+import app, { createApp } from "../src/app.js";
 import { env } from "../src/config/env.js";
 import { errorMiddleware } from "../src/middleware/error.middleware.js";
 import { AppError } from "../src/utils/AppError.js";
+
+describe("reverse proxy identity", () => {
+  it("trusts only the configured immediate proxy and ignores forged earlier hops", async () => {
+    const saved = env.TRUST_PROXY_IP;
+    try {
+      for (const proxy of [undefined, "192.0.2.1", "127.0.0.1"]) {
+        env.TRUST_PROXY_IP = proxy;
+        const probe = express();
+        probe.set("trust proxy", createApp().get("trust proxy"));
+        probe.get("/", (req, res) => res.json({ ip: req.ip, protocol: req.protocol }));
+        const result = await request(probe).get("/").set("X-Forwarded-For", "192.0.2.5, 192.0.2.6")
+          .set("X-Forwarded-Proto", "https").expect(200);
+        if (proxy === "127.0.0.1") expect(result.body).toEqual({ ip: "192.0.2.6", protocol: "https" });
+        else {
+          expect(result.body.ip).toMatch(/127\.0\.0\.1$/);
+          expect(result.body.protocol).toBe("http");
+        }
+      }
+    } finally {
+      env.TRUST_PROXY_IP = saved;
+    }
+  });
+});
 
 describe("GET /api/health", () => {
   it("returns the exact health response", async () => {

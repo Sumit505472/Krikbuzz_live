@@ -3,6 +3,9 @@
 Krikbuzz Live is a real-time cricket match centre. The repository has
 independent npm packages in `client` and `server`.
 
+See the [production deployment guide](docs/deployment.md) for the isolated
+Docker Compose stack, local verification, HTTPS and rollback.
+
 ## Requirements
 
 - Node.js 20.19+ or 22.12+

@@ -6,6 +6,7 @@ const envSchema = z.object({
   NODE_ENV: z
     .enum(["development", "test", "production"])
     .default("development"),
+  TRUST_PROXY_IP: z.ipv4().optional(),
   CLIENT_URL: z.string().url().default("http://localhost:5173"),
   SIMULATION_MATCH_ID: z.string().trim().min(1).default("demo"),
   SIMULATION_INTERVAL_MS: z.coerce.number().int().positive().default(2_000),

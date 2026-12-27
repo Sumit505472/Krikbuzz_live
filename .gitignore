@@ -11,6 +11,9 @@ server/src/generated/prisma/
 .env
 .env.*
 !.env.example
+!.env.production.example
+/.env.production
+/deploy/local/
 
 # Tool output
 .vite/

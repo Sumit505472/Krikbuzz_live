@@ -1,0 +1,62 @@
+# Local only. Use with -p krikbuzz-verify, never with production storage.
+x-mock: &mock
+  environment:
+    GEMINI_API_KEY: offline-test-only
+    GEMINI_MODEL: mock
+  volumes:
+    - ./deploy/verify/mock-ai.mjs:/app/dist/services/ai.service.js:ro
+
+services:
+  api: *mock
+  commentary: *mock
+  summary: *mock
+
+  cert:
+    profiles: [tools]
+    image: krikbuzz-backend:${IMAGE_TAG}
+    user: root
+    network_mode: none
+    volumes:
+      - ./deploy/local/certs:/certs
+    command:
+      - sh
+      - -ec
+      - |
+        mkdir -p /certs/live/localhost
+        cd /certs/live/localhost
+        openssl req -x509 -newkey rsa:2048 -nodes -days 7 -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -out fullchain.pem -keyout privkey.pem
+
+  # Existing smoke tests control replay overlap inside their own hub.
+  # A private alias routes the normal Nginx config to that instrumented hub.
+  smoke:
+    profiles: [tools]
+    image: krikbuzz-migrate:${IMAGE_TAG}
+    depends_on:
+      smoke-proxy: { condition: service_started }
+    environment:
+      NODE_ENV: test
+      TEST_DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/krikbuzz_verify_test
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
+      WS_SMOKE_PROXY: nginx
+    volumes:
+      - ./server/tests:/app/tests:ro
+    networks:
+      data: {}
+      smoke-net:
+        aliases: [api]
+    command: ["sh","-ec","npm run smoke:fanout && npm run smoke:reconnect"]
+
+  smoke-proxy:
+    profiles: [tools]
+    image: krikbuzz-web:${IMAGE_TAG}
+    networks: [smoke-net]
+    environment:
+      DOMAIN: localhost
+    volumes:
+      - ./deploy/nginx:/etc/krikbuzz:ro
+      - ./deploy/nginx/cache.conf:/etc/nginx/conf.d/cache.conf:ro
+      - ./deploy/nginx/default.conf:/etc/nginx/templates/default.conf.template:ro
+
+networks:
+  outbound: { internal: true }
+  smoke-net: { internal: true }

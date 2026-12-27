@@ -15,6 +15,8 @@ import {
 export function createApp(readinessChecks?: ReadinessChecks) {
   const app = express();
 
+  // Only the private Nginx address may supply a forwarded client identity.
+  if (env.TRUST_PROXY_IP) app.set("trust proxy", env.TRUST_PROXY_IP);
   app.use(helmet());
   app.use(cors({ origin: env.CLIENT_URL, exposedHeaders: ["Retry-After", "RateLimit-Remaining"] }));
   app.use(express.json({ limit: "10kb" }));

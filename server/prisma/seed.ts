@@ -191,12 +191,12 @@ async function seed(): Promise<void> {
     };
   });
 
-  console.log("Development seed summary:", summary);
+  console.log("Demo seed summary:", summary);
 }
 
 seed()
   .catch((error: unknown) => {
-    console.error("Development seed failed:", error);
+    console.error("Demo seed failed", error instanceof Error ? error.name : "UnknownError");
     process.exitCode = 1;
   })
   .finally(async () => {

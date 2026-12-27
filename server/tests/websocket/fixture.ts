@@ -9,11 +9,14 @@ import type { HubOptions } from "../../src/websocket/types.js";
 export async function startTestHub(options?: HubOptions) {
   const server = createServer(app);
   const hub = await attachWebSocketHub(server, options);
-  server.listen(0, "127.0.0.1");
+  // The isolated Compose smoke network routes the same tests through Nginx.
+  const proxied = process.env.WS_SMOKE_PROXY === "nginx";
+  if (proxied) server.listen(5000, "0.0.0.0");
+  else server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("No HTTP port");
-  const url = `ws://127.0.0.1:${address.port}`;
+  const url = proxied ? "ws://smoke-proxy" : `ws://127.0.0.1:${address.port}`;
 
   return {
     server,

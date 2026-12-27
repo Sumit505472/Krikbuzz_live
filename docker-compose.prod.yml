@@ -1,0 +1,184 @@
+name: krikbuzz-prod
+
+x-logging: &logs
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app-env: &app-env
+  NODE_ENV: production
+  PORT: "5000"
+  CLIENT_URL: ${CLIENT_URL:?Set the public HTTPS origin}
+  DATABASE_URL: postgresql://${POSTGRES_USER:?}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:?}
+  REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
+  REDIS_CHANNEL_PREFIX: ${REDIS_CHANNEL_PREFIX:?Set an isolated prefix}
+  JWT_SECRET: ${JWT_SECRET:?Set a random JWT secret}
+  JWT_EXPIRES_IN_SECONDS: "${JWT_EXPIRES_IN_SECONDS:-86400}"
+  GEMINI_TIMEOUT_MS: "${GEMINI_TIMEOUT_MS:-8000}"
+  AI_OUTBOX_START_AT: "${AI_OUTBOX_START_AT:?Set once before initialization}"
+  AI_COMMENTARY_ENABLED: "${AI_COMMENTARY_ENABLED:-true}"
+  AI_COMMENTARY_MODE: "${AI_COMMENTARY_MODE:-KEY_EVENTS}"
+  AI_COMMENTARY_CONCURRENT_JOBS: "${AI_COMMENTARY_CONCURRENT_JOBS:-2}"
+  AI_COMMENTARY_RETRY_ATTEMPTS: "${AI_COMMENTARY_RETRY_ATTEMPTS:-4}"
+  AI_COMMENTARY_QUEUE_MAX_WAITING: "${AI_COMMENTARY_QUEUE_MAX_WAITING:-5000}"
+  AI_COMMENTARY_QUEUE_RATE_LIMIT: "${AI_COMMENTARY_QUEUE_RATE_LIMIT:-10}"
+  AI_SUMMARY_ENABLED: "${AI_SUMMARY_ENABLED:-true}"
+  AI_SUMMARY_TIMEOUT_MS: "${AI_SUMMARY_TIMEOUT_MS:-12000}"
+  AI_SUMMARY_CONCURRENT_JOBS: "${AI_SUMMARY_CONCURRENT_JOBS:-1}"
+  AI_SUMMARY_RETRY_ATTEMPTS: "${AI_SUMMARY_RETRY_ATTEMPTS:-3}"
+  AI_ASK_CACHE_TTL_SECONDS: "${AI_ASK_CACHE_TTL_SECONDS:-30}"
+  AI_ASK_RATE_LIMIT_WINDOW_MS: "${AI_ASK_RATE_LIMIT_WINDOW_MS:-60000}"
+  AI_ASK_RATE_LIMIT_MAX: "${AI_ASK_RATE_LIMIT_MAX:-10}"
+  SIMULATION_MATCH_ID: "${SIMULATION_MATCH_ID:-demo}"
+  SIMULATION_INTERVAL_MS: "${SIMULATION_INTERVAL_MS:-2000}"
+  WS_HEARTBEAT_INTERVAL_MS: "${WS_HEARTBEAT_INTERVAL_MS:-30000}"
+  WS_MAX_BUFFERED_BYTES: "${WS_MAX_BUFFERED_BYTES:-262144}"
+  WS_REPLAY_BATCH_SIZE: "${WS_REPLAY_BATCH_SIZE:-100}"
+  WS_MAX_PENDING_EVENTS: "${WS_MAX_PENDING_EVENTS:-256}"
+  WS_MAX_PENDING_BYTES: "${WS_MAX_PENDING_BYTES:-524288}"
+  WS_BACKPRESSURE_TIMEOUT_MS: "${WS_BACKPRESSURE_TIMEOUT_MS:-2000}"
+  WS_RECONCILE_INTERVAL_MS: "${WS_RECONCILE_INTERVAL_MS:-500}"
+
+x-provider: &provider
+  <<: *app-env
+  GEMINI_MODEL: ${GEMINI_MODEL:?Configure Gemini}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:?Configure Gemini}
+
+x-ready: &ready
+  postgres: { condition: service_healthy }
+  redis: { condition: service_healthy }
+  migrate: { condition: service_completed_successfully }
+
+x-runtime: &runtime
+  image: krikbuzz-backend:${IMAGE_TAG:-local}
+  pull_policy: never
+  # Run the package start commands directly so Node receives SIGTERM from init.
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 45s
+  environment: *provider
+  networks: [data, outbound]
+  depends_on: *ready
+  logging: *logs
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [data]
+    restart: unless-stopped
+    logging: *logs
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  redis:
+    image: redis:7-alpine
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?}
+    command:
+      - sh
+      - -ec
+      - |
+        exec redis-server - <<EOF
+        requirepass $$REDISCLI_AUTH
+        appendonly yes
+        maxmemory-policy noeviction
+        EOF
+    stop_grace_period: 30s
+    user: redis
+    volumes: [redisdata:/data]
+    networks: [data]
+    restart: unless-stopped
+    logging: *logs
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  migrate:
+    image: krikbuzz-migrate:${IMAGE_TAG:-local}
+    build: { context: ./server, target: migrate }
+    environment: *app-env
+    networks: [data]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+    logging: *logs
+
+  api:
+    <<: *runtime
+    build: { context: ./server, target: runtime }
+    environment:
+      <<: *provider
+      TRUST_PROXY_IP: ${TRUST_PROXY_IP:?}
+    networks: [data, edge, outbound]
+    command: ["node", "dist/server.js"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5000/api/ready').then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
+
+  simulator:
+    <<: *runtime
+    environment: *app-env
+    networks: [data]
+    deploy: { replicas: 1 }
+    command: ["node", "dist/simulator/simulator.runner.js"]
+
+  commentary:
+    <<: *runtime
+    command: ["node", "dist/workers/commentary.worker.js"]
+
+  summary:
+    <<: *runtime
+    command: ["node", "dist/workers/summary.worker.js"]
+
+  nginx:
+    image: krikbuzz-web:${IMAGE_TAG:-local}
+    build: ./client
+    restart: unless-stopped
+    logging: *logs
+    depends_on:
+      api: { condition: service_healthy }
+    environment:
+      DOMAIN: ${DOMAIN:?Set the public hostname}
+      NGINX_ENVSUBST_FILTER: "^DOMAIN$$"
+    ports:
+      - "${BIND_IP:-0.0.0.0}:${HTTP_PORT:-80}:80"
+      - "${BIND_IP:-0.0.0.0}:${HTTPS_PORT:-443}:443"
+    networks:
+      edge:
+        ipv4_address: ${TRUST_PROXY_IP:?}
+    volumes:
+      - ./deploy/nginx:/etc/krikbuzz:ro
+      - ./deploy/nginx/cache.conf:/etc/nginx/conf.d/cache.conf:ro
+      - ./deploy/nginx/${NGINX_TEMPLATE:-default.conf}:/etc/nginx/templates/default.conf.template:ro
+      - ${CERTS_PATH:-/etc/letsencrypt}:/etc/letsencrypt:ro
+      - ${ACME_PATH:-/var/www/acme}:/var/www/acme:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/nginx-ready"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+
+networks:
+  data: { internal: true }
+  outbound: {}
+  edge:
+    ipam:
+      config:
+        - subnet: ${EDGE_SUBNET:?Set a free private subnet}
+volumes:
+  pgdata:
+  redisdata:
