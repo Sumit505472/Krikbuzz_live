@@ -17,8 +17,9 @@ export const selectCurrentOver = createSelector(selectMatch, (state) => {
 
 export const selectLastUpdate = createSelector(
   [selectMatch, (state: RootState) => state.connection],
-  ({ recentDeliveries, cachedAt }, connection) => {
+  ({ recentDeliveries, cachedAt, liveSeq }, connection) => {
     const last = recentDeliveries.at(-1);
-    return connection.lastDeliveryAt ?? (last ? Date.parse(last.timestamp) : cachedAt ?? connection.lastConnectedAt);
+    if (last && last.seq === liveSeq && connection.lastDeliveryAt) return connection.lastDeliveryAt;
+    return last ? Date.parse(last.timestamp) : cachedAt ?? connection.lastConnectedAt;
   },
 );

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../services/matchApi", () => ({
   useGetSummariesQuery: () => ({
-    data: {
+    currentData: {
       matchId: "demo",
       summaries: [{
         id: "summary-1",
@@ -36,13 +36,15 @@ vi.mock("../services/matchApi", () => ({
 import { MatchSummaryPanel } from "../components/summary/MatchSummary";
 
 describe("match summaries", () => {
-  it("distinguishes archived summaries after the simulator starts a new run", () => {
+  it("keeps archived summaries out of the current match after rollover", () => {
     const html = renderToStaticMarkup(<MatchSummaryPanel matchId="demo" runId="second" />);
-    expect(html).toContain("Previous run 1");
+    expect(html).toContain("View previous matches");
+    expect(html).not.toContain("Delhi win the match");
+    expect(html).toContain("Summaries will appear");
   });
 
   it("renders deterministic match summary and turning-point timeline", () => {
-    const html = renderToStaticMarkup(<MatchSummaryPanel matchId="demo" />);
+    const html = renderToStaticMarkup(<MatchSummaryPanel matchId="demo" runId="first" />);
     expect(html).toContain("Match Summary");
     expect(html).toContain("Delhi win the match");
     expect(html).toContain("Top chase");

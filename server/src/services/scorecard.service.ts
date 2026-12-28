@@ -9,13 +9,14 @@ import { AppError } from "../utils/AppError.js";
 
 const REPEATABLE_READ = Prisma.TransactionIsolationLevel.RepeatableRead;
 
-export async function getCurrentScorecard(matchId: string, matchRunId?: string) {
+export async function getCurrentScorecard(matchId: string, matchRunId?: string, includeWickets = false) {
   return prisma.$transaction(
     async (transaction) => {
       const match = await transaction.match.findUnique({
         where: { id: matchId },
         select: {
           id: true,
+          currentSeq: true,
           matchRuns: {
             where: { id: matchRunId },
             orderBy: { runNumber: "desc" },
@@ -95,6 +96,10 @@ export async function getCurrentScorecard(matchId: string, matchRunId?: string) 
               orderBy: { seq: "asc" },
               select: {
                 overId: true,
+                seq: true,
+                scoreAfter: true,
+                wicketsAfter: true,
+                legalBallsAfter: true,
                 batterId: true,
                 nonStrikerId: true,
                 bowlerId: true,
@@ -126,6 +131,23 @@ export async function getCurrentScorecard(matchId: string, matchRunId?: string) 
       return {
         matchId,
         matchRunId: currentRun.id,
+        // Reuse the scorecard's run-scoped read. Offline clients never need
+        // an unbounded /balls replay to reconstruct the fall of wickets.
+        ...(includeWickets && {
+          asOfSequence: match.currentSeq,
+          wickets: innings.flatMap(inning => (ballsByInnings.get(inning.id) ?? [])
+            .filter(ball => ball.isWicket)
+            .map(ball => {
+              const dismissed = inning.battingTeam.players.find(
+                player => player.id === (ball.dismissedPlayerId ?? ball.batterId),
+              );
+              if (!dismissed) throw new AppError("Dismissed player missing from batting team", 500);
+              return {
+                innings: inning.inningsNumber, seq: ball.seq, name: dismissed.name,
+                runs: ball.scoreAfter, number: ball.wicketsAfter, overs: formatOvers(ball.legalBallsAfter),
+              };
+            })),
+        }),
         ballsFacedConvention:
           "Wides are excluded; no-balls count as balls faced and batter runs are credited.",
         innings: innings.map((inning) => {

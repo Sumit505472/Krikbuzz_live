@@ -33,9 +33,9 @@ export function useLiveScorecard() {
   const fresh = currentData?.matchId === id && currentData?.matchRunId === matchRunId
     ? currentData : undefined;
   const card = fresh ?? state.savedCard;
-  const wickets = useOfflineScorecard(state, !isFetching && !isError ? fresh : undefined, live);
+  useOfflineScorecard(state, !isFetching && !isError ? fresh : undefined, live);
   return {
-    data: card, wickets,
+    data: card, wickets: card?.wickets ?? state.savedWickets,
     current: card?.innings.find((item) => item.inningsNumber === innings),
     first: card?.innings.find((item) => item.inningsNumber === 1),
     loading: !card && !isError && (isFetching || (!!id && initialization === "ready" && (live || match?.status === "completed")) || (isUninitialized && !match)),

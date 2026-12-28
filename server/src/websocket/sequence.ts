@@ -211,6 +211,11 @@ export class DeliverySequence implements ConnectionMetadata {
   }
 
   private async replayThrough(boundary: number): Promise<void> {
+    // Only the dashboard opts in. Ordinary replay clients still receive
+    // exactly the same ordered ball frames, with no control messages.
+    if (this.open && this.lastSentSeq < boundary && this.socket.protocol === "krikbuzz.live.v1") {
+      this.socket.send(JSON.stringify({ type: "replay", throughSeq: boundary }));
+    }
     while (this.open && this.lastSentSeq < boundary) {
       const page = await this.readPage(this.matchId, this.lastSentSeq, boundary);
       if (!this.open) return;

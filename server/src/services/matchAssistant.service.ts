@@ -227,12 +227,12 @@ function deterministicAnswer(
   return null;
 }
 
-function cacheKey(matchId: string, sequence: number, question: string): string {
+function cacheKey(matchId: string, runId: string | null, sequence: number, question: string): string {
   const hash = createHash("sha256")
     .update(`${normalizeQuestion(question)}|${env.GEMINI_MODEL ?? "deterministic"}|prompt-v2`)
     .digest("hex")
     .slice(0, 32);
-  return `${env.REDIS_CHANNEL_PREFIX}:ai-ask:${matchId}:${sequence}:${hash}`;
+  return `${env.REDIS_CHANNEL_PREFIX}:ai-ask:${matchId}:${runId}:${sequence}:${hash}`;
 }
 
 function serverEvidence(
@@ -352,7 +352,7 @@ export async function askMatchAssistant(matchId: string, question: string): Prom
     };
   }
 
-  const key = cacheKey(matchId, context.snapshot.currentSeq, normalized);
+  const key = cacheKey(matchId, context.snapshot.currentMatchRunId, context.snapshot.currentSeq, normalized);
   const cached = await readCache(key);
   if (cached) return {
     ...cached,
@@ -374,8 +374,7 @@ export async function askMatchAssistant(matchId: string, question: string): Prom
     };
   }
 
-  const coalesceKey = `${matchId}:${context.snapshot.currentSeq}:${normalized}`;
-  const existing = normalizedCache.get(coalesceKey);
+  const existing = normalizedCache.get(key);
   if (existing) return existing;
 
   const work = (async (): Promise<AssistantAnswer> => {
@@ -459,11 +458,11 @@ The server attaches the statistics separately. Refuse unsupported questions.`,
     }
   })();
 
-  normalizedCache.set(coalesceKey, work);
+  normalizedCache.set(key, work);
   try {
     return await work;
   } finally {
-    normalizedCache.delete(coalesceKey);
+    normalizedCache.delete(key);
   }
 }
 

@@ -3,6 +3,7 @@ import { UserRole } from "../generated/prisma/enums.js";
 import { authenticate } from "../middleware/auth.middleware.js";
 import { authorize } from "../middleware/role.middleware.js";
 import {
+  getCommentaryController,
   getMatchBallsController,
   getMatchController,
   getMatchScorecardController,
@@ -21,6 +22,7 @@ export const matchRouter = Router();
 
 matchRouter.get("/", listMatchesController);
 matchRouter.get("/:id/balls", getMatchBallsController);
+matchRouter.get("/:id/commentary", getCommentaryController);
 matchRouter.get("/:id/scorecard", getMatchScorecardController);
 matchRouter.get("/:id/analytics", getMatchAnalyticsController);
 matchRouter.use("/:id/predictions", predictionRouter);

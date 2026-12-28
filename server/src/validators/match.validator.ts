@@ -23,6 +23,11 @@ export const replayQuerySchema = z
   })
   .strict();
 
+export const commentaryQuerySchema = z.strictObject({
+  runId: z.string().trim().min(1),
+  before: z.string().regex(/^\d+$/).transform(Number).pipe(z.int32().positive()),
+});
+
 export const simulateBodySchema = z.object({}).strict();
 
 export type MatchIdParams = z.infer<typeof matchIdParamsSchema>;

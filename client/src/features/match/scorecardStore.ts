@@ -1,11 +1,9 @@
-import type { AppDispatch } from "../../app/store";
-import { matchApi } from "../../services/matchApi";
-import type { Ball, MatchInfo, Player, Score, Scorecard, Team } from "../../services/contracts";
+import type { Ball, MatchInfo, Player, Score, Scorecard, Team, Wicket } from "../../services/contracts";
 import { count, isBall, isMatch, isScore, record } from "../../services/validation";
 import { matchProgress } from "./matchDisplay";
 import type { MatchState } from "./matchSlice";
 
-export type Wicket = { innings: number; seq: number; name: string; runs: number; number: number; overs: string };
+export type { Wicket } from "../../services/contracts";
 export interface SavedScorecard {
   version: 1;
   match: MatchInfo;
@@ -85,6 +83,7 @@ function publicBall(b: Ball): Ball {
 export function makeSnapshot(state: MatchState, card: Scorecard, wickets: Wicket[]): SavedScorecard | null {
   const { match, matchRunId, score, innings, lastProcessedSeq, striker, nonStriker, currentBowler } = state;
   if (state.initialization !== "ready" || !match || !matchRunId || !score || !innings ||
+      (card.asOfSequence !== undefined && card.asOfSequence !== lastProcessedSeq) ||
       !validCard(card, match, matchRunId) || innings !== card.innings.length) return null;
   const current = card.innings[innings - 1].summary;
   if (score.totalRuns !== current.totalRuns || score.wickets !== current.wickets ||
@@ -167,30 +166,4 @@ export async function saveScorecard(saved: SavedScorecard) {
   if (!valid(saved, saved.match.id)) return false;
   try { return await access(saved.match.id, saved) === saved; }
   catch { console.warn("Unable to save the offline scorecard."); return false; }
-}
-
-function collect(balls: Ball[], run: string, through: number) {
-  return balls.filter(ball => ball.seq <= through && ball.matchRunId === run && ball.isWicket)
-    .map(({ seq, innings, score, dismissedPlayer, batter }) => ({
-      innings, seq, name: dismissedPlayer?.name ?? batter.name,
-      runs: score.totalRuns, number: score.wickets, overs: score.overs,
-    }));
-}
-
-export async function prepareSnapshot(dispatch: AppDispatch, state: MatchState, card: Scorecard, previous: Wicket[]) {
-  const { match, matchRunId: run, lastProcessedSeq: seq } = state;
-  if (!match || !run || !validCard(card, match, run)) return null;
-  const newest = collect(state.recentDeliveries, run, seq);
-  let wickets = [...previous, ...newest.filter(w => w.seq > (previous.at(-1)?.seq ?? 0))];
-  const total = card.innings.reduce((sum, i) => sum + i.summary.wickets, 0);
-  if (wickets.length !== total) {
-    // Every illegal delivery adds at least one extra. Bound the read to this game's size.
-    const bound = card.innings.reduce((sum, i) => sum + i.summary.legalBalls + i.summary.extras.total, 0);
-    const { balls } = await dispatch(matchApi.endpoints.getBalls.initiate(
-      { matchId: match.id, since: Math.max(0, seq - bound) }, { subscribe: false },
-    )).unwrap();
-    if (!balls.every(b => isBall(b, match.id))) return null;
-    wickets = collect(balls, run, seq);
-  }
-  return makeSnapshot(state, card, wickets);
 }

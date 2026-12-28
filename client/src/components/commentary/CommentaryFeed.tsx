@@ -1,6 +1,9 @@
 import { Fragment, useMemo, useState } from "react";
 import { ChevronDown, MessageSquareText } from "lucide-react";
-import { useAppSelector } from "../../app/hooks";
+import { useAppDispatch, useAppSelector } from "../../app/hooks";
+import { prependCommentary } from "../../features/match/matchSlice";
+import { matchApi } from "../../services/matchApi";
+import { isBall } from "../../services/validation";
 import { inningsName, overKey, overTotals } from "../../features/match/matchDisplay";
 import type { Ball } from "../../services/contracts";
 import { EmptyState } from "../common/EmptyState";
@@ -25,12 +28,39 @@ function completedOvers(history: Ball[]) {
 }
 
 export function CommentaryFeed({ expanded, loading }: { expanded: boolean; loading: boolean }) {
+  const dispatch = useAppDispatch();
   const history = useAppSelector((state) => state.match.recentDeliveries);
+  const hasMore = useAppSelector((state) => state.match.moreCommentary);
+  const live = useAppSelector((state) => state.connection.status === "LIVE");
   const saved = useAppSelector((state) => state.match.initialization === "cached");
+  const [fetchPage, { isFetching }] = matchApi.endpoints.getCommentary.useLazyQuery();
+  const [failed, setFailed] = useState(false);
   const [limit, setLimit] = useState(expanded ? 30 : 8);
   const summaries = useMemo(() => completedOvers(history), [history]);
   const [order, setOrder] = useState("newest");
   const visible = order === "newest" ? history.slice(-limit).reverse() : history.slice(0, limit);
+  const first = history[0];
+  const canPage = live && first && (hasMore ??
+    (first.innings !== 1 || first.over !== 1 || first.deliveryNumber !== 1));
+
+  async function showMore() {
+    if (history.length > limit) return setLimit(count => count + 20);
+    if (!canPage || isFetching) return;
+    const { matchId, matchRunId: runId, seq: before } = first;
+    setFailed(false);
+    try {
+      const page = await fetchPage({ matchId, runId, before }).unwrap();
+      if (typeof page.hasMore !== "boolean" || !Array.isArray(page.balls) || page.balls.length > 20 ||
+          (page.hasMore && !page.balls.length) || !page.balls.every((ball, i) =>
+            isBall(ball, matchId) && ball.matchRunId === runId && ball.seq === before - page.balls.length + i)) {
+        throw new Error("Invalid commentary page");
+      }
+      dispatch(prependCommentary({ runId, before, balls: page.balls, hasMore: page.hasMore }));
+      setLimit(count => count + 20);
+    } catch {
+      setFailed(true);
+    }
+  }
 
   return (
     <section className="panel overflow-hidden" aria-label="Ball-by-ball commentary">
@@ -64,10 +94,11 @@ export function CommentaryFeed({ expanded, loading }: { expanded: boolean; loadi
           })}
         </ol>
       )}
-      {history.length > limit && (
+      {failed && <p className="p-3 text-center text-sm text-amber-200" role="alert">Unable to load earlier commentary.</p>}
+      {(history.length > limit || canPage) && (
         <button type="button" className="flex min-h-13 w-full items-center justify-center gap-1 border-t border-line text-sm font-semibold text-green-400 transition-colors hover:bg-elevated"
-          onClick={() => setLimit((count) => count + 20)}>
-          Show more <ChevronDown size={17} aria-hidden="true" />
+          disabled={isFetching} onClick={() => void showMore()}>
+          {isFetching ? "Loading…" : failed ? "Retry" : "Show more"} <ChevronDown size={17} aria-hidden="true" />
         </button>
       )}
     </section>

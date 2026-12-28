@@ -164,6 +164,30 @@ describe("match presentation", () => {
 });
 
 describe("commentary", () => {
+  it("requests earlier deliveries on demand without changing the live cursor", async () => {
+    seed();
+    const fetch = vi.fn(async () => Response.json({
+      balls: [ball(38, { commentary: "Earlier ball" }), ball(39)], hasMore: false,
+    }));
+    vi.stubGlobal("fetch", fetch);
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<Provider store={store}><CommentaryFeed expanded loading={false} /></Provider>));
+      expect(fetch).not.toHaveBeenCalled();
+      await act(async () => host.querySelector("button")!.click());
+      expect(fetch).toHaveBeenCalledWith(expect.objectContaining({
+        url: "http://localhost:5000/api/matches/demo/commentary?runId=run1&before=40",
+      }));
+      expect(host.textContent).toContain("Earlier ball");
+      expect(host.querySelector("button")).toBeNull();
+      expect(store.getState().match.lastProcessedSeq).toBe(40);
+      expect(store.getState().match.recentDeliveries.map(b => b.seq)).toEqual([38, 39, 40]);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("uses the factual dismissal until commentary arrives", () => {
     const data = snapshot();
     data.last12Deliveries = [ball(40, { isWicket: true, dismissedPlayer: ball(40).batter })];
@@ -303,9 +327,9 @@ describe("connection and navigation", () => {
       const scope = { matchId: "demo", matchRunId: card.matchRunId };
       if (input.url.endsWith("/leaderboard")) return Response.json({ ...scope, leaderboard: [] });
       if (input.url.endsWith("/predictions/current")) return Response.json({ ...scope, isOpen: false });
-      return Response.json(input.url.endsWith("/scorecard") ? card : data);
+      return Response.json(new URL(input.url).pathname.endsWith("/scorecard") ? card : data);
     });
-    const matchReads = () => fetchMock.mock.calls.filter(([req]) => /\/demo(\/scorecard)?$/.test(req.url));
+    const matchReads = () => fetchMock.mock.calls.filter(([req]) => /\/demo(\/scorecard)?$/.test(new URL(req.url).pathname));
     vi.stubGlobal("fetch", fetchMock);
     let sockets = 0;
     class Socket {
@@ -378,6 +402,8 @@ describe("connection and navigation", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(200); });
       expect(host.querySelector("tbody td")?.textContent).toBe("4");
       expect(matchReads()).toHaveLength(4);
+      await act(async () => tabs[4].click());
+      expect(host.querySelector("#match-panel")?.textContent).not.toContain("Verified score");
       expect(sockets).toBe(1);
     } finally {
       await act(async () => root.unmount());

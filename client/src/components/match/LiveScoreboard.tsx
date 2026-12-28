@@ -17,12 +17,12 @@ export function LiveScoreboard({ first }: { first?: InningsCard }) {
   useEffect(() => {
     const before = previous.current;
     previous.current = { live, seq: state.lastProcessedSeq };
-    if (!live || !before.live || !last || last.seq !== before.seq + 1 ||
+    if (!live || !before.live || !last || last.seq !== state.liveSeq || last.seq !== before.seq + 1 ||
         Date.now() - Date.parse(last.timestamp) > 5000 || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     const color = last.isWicket ? "#ef4444" : last.batterRuns === 4 ? "#3182f6" : last.batterRuns === 6 ? "#a855f7" : "#b5c2d4";
     board.current?.querySelector(".hero-score")?.animate?.([{ color }, { color: "#f8fafc" }], 200);
     board.current?.querySelector("li:last-child")?.animate?.([{ transform: "scale(.82)" }, { transform: "scale(1)" }], 200);
-  }, [last, live, state.lastProcessedSeq]);
+  }, [last, live, state.lastProcessedSeq, state.liveSeq]);
   if (!match) return null;
   const finished = !!result || match.status === "completed";
   const chase = needed !== null && remaining !== null && battingTeam && !finished

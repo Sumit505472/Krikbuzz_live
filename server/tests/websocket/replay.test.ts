@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { WebSocket } from "ws";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "../../src/config/prisma.js";
 import { closePublisher, publishCommittedDelivery } from "../../src/realtime/publisher.js";
@@ -57,6 +58,22 @@ async function pauseFirstPage(options: HubOptions = {}) {
 }
 
 describe("ordered history and reconnect", () => {
+  it("announces a racing replay range only for the dashboard subprotocol", async () => {
+    await start({ batchSize: 1 });
+    await simulateNextDelivery(match.matchId);
+    await simulateNextDelivery(match.matchId);
+    const address = api.server.address();
+    if (!address || typeof address === "string") throw new Error("No test server port");
+    const socket = new WebSocket(`ws://127.0.0.1:${address.port}/ws?matchId=${match.matchId}&since=0`, "krikbuzz.live.v1");
+    const frames: unknown[] = [];
+    socket.on("message", data => frames.push(JSON.parse(data.toString())));
+    await vi.waitFor(() => expect(frames).toHaveLength(3));
+    const live = await simulateAndPublishDelivery(match.matchId);
+    const { balls } = await getDeliveryReplay(match.matchId, 0);
+    await vi.waitFor(() => expect(frames).toEqual([{ type: "replay", throughSeq: 2 }, ...balls]));
+    expect(frames.at(-1)).toEqual(live.event);
+  });
+
   it("pages from zero, preserves every REST field and accepts a missing since", async () => {
     const readBatch = vi.fn(readReplayBatch);
     for (let i = 0; i < 5; i++) await simulateNextDelivery(match.matchId);

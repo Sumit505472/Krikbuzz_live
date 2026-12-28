@@ -182,7 +182,11 @@ export interface MatchSnapshot {
   currentSeq: number;
 }
 
+export type Wicket = { innings: number; seq: number; name: string; runs: number; number: number; overs: string };
+
 export interface Scorecard {
+  asOfSequence?: number;
+  wickets?: Wicket[];
   matchId: string;
   matchRunId: string | null;
   ballsFacedConvention: string;

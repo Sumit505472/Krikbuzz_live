@@ -1,10 +1,27 @@
 import { Sparkles } from "lucide-react";
+import { useState } from "react";
 import { useGetSummariesQuery } from "../../services/matchApi";
 
-export function MatchSummaryPanel({ matchId, runId }: { matchId: string; runId?: string | null }) {
-  const { data, isLoading, isError, refetch } = useGetSummariesQuery(matchId, { refetchOnMountOrArgChange: true });
+export function MatchSummaryPanel({ matchId, runId }: { matchId: string; runId: string | null }) {
+  const [archive, setArchive] = useState(false);
+  return <>
+    <button type="button" className="mb-2 min-h-11 text-sm font-semibold text-green-400"
+      onClick={() => setArchive(!archive)}>
+      {archive ? "Back to current match" : "View previous matches"}
+    </button>
+    <Summaries matchId={matchId} runId={runId} archive={archive} />
+  </>;
+}
 
-  if (isLoading) return <section className="panel p-5" role="status">Loading match insights...</section>;
+function Summaries({ matchId, runId, archive }: { matchId: string; runId: string | null; archive: boolean }) {
+  const { currentData, isFetching, isError, refetch } = useGetSummariesQuery(
+    { matchId, runId: archive ? undefined : runId ?? undefined },
+    { skip: !archive && !runId, refetchOnMountOrArgChange: true },
+  );
+  const summaries = currentData?.summaries.filter(summary =>
+    archive ? summary.matchRunId !== runId : !!runId && summary.matchRunId === runId);
+
+  if (!currentData && isFetching) return <section className="panel p-5" role="status">Loading match insights...</section>;
   if (isError) return (
     <section className="panel p-5">
       <p role="alert" className="text-sm text-red-300">Unable to load summaries.</p>
@@ -12,16 +29,16 @@ export function MatchSummaryPanel({ matchId, runId }: { matchId: string; runId?:
     </section>
   );
 
-  if (!data?.summaries.length) return (
+  if (!summaries?.length) return (
     <section className="panel p-5">
       <div className="flex items-center gap-2"><Sparkles className="text-primary" size={18} /><h2 className="font-bold">Match Summary</h2></div>
-      <p className="mt-3 text-sm text-muted">Summaries will appear when an innings completes.</p>
+      <p className="mt-3 text-sm text-muted">{archive ? "No previous summaries." : "Summaries will appear when an innings completes."}</p>
     </section>
   );
 
   return (
     <div className="space-y-4" aria-label="Match summaries">
-      {data.summaries.map((summary) => (
+      {summaries.map((summary) => (
         <section key={summary.id} className="panel overflow-hidden">
           <div className="panel-heading">
             <Sparkles aria-hidden="true" className="text-primary" size={18} />

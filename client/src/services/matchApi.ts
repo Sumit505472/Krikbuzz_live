@@ -14,8 +14,12 @@ export const matchApi = baseApi.injectEndpoints({
       query: ({ matchId, since }) => ({ url: `${matchPath(matchId)}/balls`, params: { since } }),
       keepUnusedDataFor: 0,
     }),
+    getCommentary: build.query<{ balls: Ball[]; hasMore: boolean }, { matchId: string; runId: string; before: number }>({
+      query: ({ matchId, runId, before }) => ({ url: `${matchPath(matchId)}/commentary`, params: { runId, before } }),
+      keepUnusedDataFor: 0,
+    }),
     getScorecard: build.query<Scorecard, string>({
-      query: (id) => `${matchPath(id)}/scorecard`,
+      query: (id) => `${matchPath(id)}/scorecard?includeWickets=true`,
     }),
     getAnalytics: build.query<MatchAnalytics, string>({
       query: (id) => `${matchPath(id)}/analytics`,
@@ -30,9 +34,9 @@ export const matchApi = baseApi.injectEndpoints({
         body: { question },
       }),
     }),
-    getSummaries: build.query<{ matchId: string; summaries: MatchSummaryRecord[] }, string>({
-      query: (id) => `${matchPath(id)}/summaries`,
-      providesTags: (_result, _error, id) => [{ type: "Summaries", id }],
+    getSummaries: build.query<{ matchId: string; summaries: MatchSummaryRecord[] }, { matchId: string; runId?: string }>({
+      query: ({ matchId, runId }) => ({ url: `${matchPath(matchId)}/summaries`, params: runId ? { runId } : undefined }),
+      providesTags: (_result, _error, { matchId }) => [{ type: "Summaries", id: matchId }],
     }),
   }),
 });

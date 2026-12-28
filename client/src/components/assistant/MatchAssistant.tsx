@@ -1,4 +1,4 @@
-import { useState, useId, useRef } from "react";
+import { useState, useId, useLayoutEffect, useRef } from "react";
 import { Bot, LoaderCircle, Mic, Send, Sparkles, Square, Trash2, Volume2 } from "lucide-react";
 import { useAppSelector } from "../../app/hooks";
 import type { MatchAssistantAnswer } from "../../services/contracts";
@@ -22,25 +22,37 @@ interface ConversationItem {
 export function useMatchAssistant(matchId: string) {
   const run = useAppSelector(store => store.match.matchRunId);
   const scope = `${matchId}:${run}`;
-  const submitting = useRef(false);
   const [question, setQuestion] = useState("");
   const [items, setItems] = useState<ConversationItem[]>([]);
   const [ask, state] = useAskMatchMutation();
   const [pending, setPending] = useState("");
+  const request = useRef<ReturnType<typeof ask> | null>(null);
+  useLayoutEffect(() => {
+    setItems([]);
+    setQuestion("");
+    setPending("");
+    state.reset();
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [scope]);
 
   async function submit(value: string) {
     const trimmed = value.trim();
-    if (!trimmed || trimmed.length > 500 || submitting.current || state.isLoading) return;
-    submitting.current = true;
+    if (!trimmed || trimmed.length > 500 || request.current || state.isLoading) return;
+    const active = ask({ matchId, question: trimmed });
+    request.current = active;
     setQuestion("");
     setPending(trimmed);
     try {
-      const answer = await ask({ matchId, question: trimmed }).unwrap();
+      const answer = await active.unwrap();
+      if (request.current !== active) return;
       setItems((current) => [...current, { id: Date.now(), question: trimmed, answer }]);
     } catch {
-      setQuestion(trimmed);
+      if (request.current === active) setQuestion(trimmed);
     } finally {
-      submitting.current = false;
+      if (request.current === active) request.current = null;
     }
   }
 

@@ -13,6 +13,7 @@ import { closePublisher } from "../../src/realtime/publisher.js";
 import { prisma } from "../../src/config/prisma.js";
 import type { DeliveryOutcome } from "../../src/cricket/types.js";
 import { simulateNextDelivery } from "../../src/simulator/delivery.service.js";
+import { ensureActiveMatchRun } from "../../src/simulator/matchLifecycle.service.js";
 import {
   completeFirstRunWithHistoricalBall,
   createSimulatorFixture,
@@ -270,6 +271,46 @@ describe("match REST API", () => {
       remainingRuns: 10,
       remainingLegalDeliveries: 119,
       requiredRunRate: expect.closeTo(60 / 119),
+    });
+  });
+});
+
+describe("current run history", () => {
+  it("bounds the snapshot and pages backwards without crossing a run boundary", async () => {
+    const fixture = await createFixture();
+    const path = `/api/matches/${fixture.matchId}`;
+    await completeFirstRunWithHistoricalBall(fixture);
+    const run = await ensureActiveMatchRun(fixture.matchId);
+    const empty = await request(app).get(path).expect(200);
+    expect(empty.body).toMatchObject({ currentSeq: 1, currentMatchRunId: run.id, last12Deliveries: [] });
+    for (let i = 0; i < 34; i++) await deliver(fixture, { type: "RUNS", batterRuns: 1 });
+    const head = await request(app).get(path).expect(200);
+    const page = (before: number, runId = run.id) =>
+      request(app).get(path + "/commentary").query({ runId, before });
+    const recent = await page(24).expect(200);
+    const first = await page(4).expect(200);
+    expect(head.body.last12Deliveries).toHaveLength(12);
+    expect(recent.body.balls).toHaveLength(20);
+    expect(recent.body.hasMore).toBe(true);
+    expect(first.body.hasMore).toBe(false);
+    const all = [...first.body.balls, ...recent.body.balls, ...head.body.last12Deliveries];
+    expect(all.map(b => b.seq)).toEqual(Array.from({ length: 34 }, (_, i) => i + 2));
+    expect(all.every(b => b.matchRunId === run.id)).toBe(true);
+    await page(24, fixture.matchRunId).expect(409);
+    await page(-1).expect(400);
+    await request(app).get(path + "/commentary?before=4").expect(400);
+  });
+
+  it("returns fall of wickets at the scorecard boundary only when requested", async () => {
+    const fixture = await createFixture();
+    const path = `/api/matches/${fixture.matchId}/scorecard`;
+    const wicket = await deliver(fixture, { type: "WICKET" });
+    const regular = await request(app).get(path).expect(200);
+    expect(regular.body).not.toHaveProperty("wickets");
+    const extended = await request(app).get(path + "?includeWickets=true").expect(200);
+    expect(extended.body).toEqual({
+      ...regular.body, asOfSequence: 1,
+      wickets: [{ innings: 1, seq: 1, name: wicket.batter.name, number: 1, runs: 0, overs: "0.1" }],
     });
   });
 });

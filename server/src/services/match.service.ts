@@ -207,20 +207,15 @@ export async function getMatchSnapshot(matchId: string) {
         });
       }
 
-      const runInningsIds = innings.map((inning) => inning.id);
-      const runOvers =
-        runInningsIds.length > 0
-          ? await transaction.over.findMany({
-              where: { inningsId: { in: runInningsIds } },
-              select: { id: true },
-            })
-          : [];
+      // Sequences are contiguous across runs. Bound the index scan even when
+      // the new run has fewer than twelve deliveries (including zero).
       const latestBalls =
-        runOvers.length > 0
+        currentRun
           ? await transaction.ball.findMany({
               where: {
                 matchId,
-                overId: { in: runOvers.map((over) => over.id) },
+                seq: { gt: match.currentSeq - 12, lte: match.currentSeq },
+                over: { innings: { matchRunId: currentRun.id } },
               },
               orderBy: { seq: "desc" },
               take: 12,
@@ -301,6 +296,25 @@ export async function getMatchSnapshot(matchId: string) {
     },
     { isolationLevel: REPEATABLE_READ },
   );
+}
+
+export async function getCommentaryPage(matchId: string, runId: string, before: number) {
+  const size = 20;
+  const run = await prisma.matchRun.findFirst({
+    where: { matchId }, orderBy: { runNumber: "desc" }, select: { id: true },
+  });
+  if (!run) throw new AppError("Match run not found", 404);
+  if (run.id !== runId) throw new AppError("Match run changed", 409);
+
+  const rows = await prisma.ball.findMany({
+    where: {
+      matchId,
+      seq: { gte: before - size - 1, lt: before },
+      over: { innings: { matchRunId: runId } },
+    },
+    orderBy: { seq: "desc" }, take: size + 1, select: deliverySelect,
+  });
+  return { balls: rows.slice(0, size).reverse().map(serializeDelivery), hasMore: rows.length > size };
 }
 
 export async function getDeliveryReplay(matchId: string, since: number) {

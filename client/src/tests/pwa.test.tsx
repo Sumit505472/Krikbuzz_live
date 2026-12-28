@@ -140,7 +140,7 @@ it("rejects offline mutations without a fetch or a deferred submission", async (
   expect(result.error).toMatchObject({ status: "CUSTOM_ERROR" });
   expect(fetch).not.toHaveBeenCalled();
 });
-it("confirms reachability and resumes once at the saved cursor before reporting live", async () => {
+it("replaces an offline card with the latest run before opening a single socket", async () => {
   const { saved } = fixture();
   const next = fixture(41, "run2");
   await saveScorecard(saved);
@@ -152,7 +152,7 @@ it("confirms reachability and resumes once at the saved cursor before reporting 
     constructor(readonly url: string) { sockets.push(this); }
   }
   vi.stubGlobal("WebSocket", Socket);
-  const fetch = vi.fn(async (req: Request) => Response.json(req.url.endsWith("/scorecard") ? next.card : next.head));
+  const fetch = vi.fn(async () => Response.json(next.head));
   vi.stubGlobal("fetch", fetch);
   store.dispatch(connectToMatch("demo"));
   await vi.waitFor(() => expect(store.getState().match.initialization).toBe("cached"));
@@ -162,16 +162,41 @@ it("confirms reachability and resumes once at the saved cursor before reporting 
   window.dispatchEvent(new Event("online"));
   await vi.waitFor(() => expect(sockets).toHaveLength(1));
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(sockets[0].url).toContain("since=40");
+  expect(sockets[0].url).toContain("since=41");
+  expect(store.getState().match.matchRunId).toBe("run2");
+  expect(store.getState().match.savedCard).toBeUndefined();
   sockets[0].onopen!();
   const event = { data: JSON.stringify(next.head.last12Deliveries[0]) };
   sockets[0].onmessage!(event);
   sockets[0].onmessage!(event);
-  expect(store.getState().connection.status).toBe("SYNCING");
-  await vi.waitFor(() => expect(store.getState().connection.status).toBe("LIVE"));
+  expect(store.getState().connection.status).toBe("LIVE");
   expect(store.getState().match.recentDeliveries).toHaveLength(1);
-  expect((await loadScorecard("demo"))?.matchRunId).toBe("run2");
   expect(sockets).toHaveLength(1);
+});
+
+it("never renders stale storage online or waits for IndexedDB before fetching the head", async () => {
+  const old = fixture(12, "past").saved;
+  await saveScorecard(old);
+  localStorage.setItem("krikbuzz:score:v1:demo", JSON.stringify({ ...old, score: old.card.innings[0].summary }));
+  const open = vi.spyOn(indexedDB, "open");
+  const next = fixture(36542, "now");
+  const urls: string[] = [];
+  vi.stubGlobal("WebSocket", class {
+    constructor(url: string) { urls.push(url); }
+    close() {}
+  });
+  const fetch = vi.fn(async () => Response.json(next.head));
+  vi.stubGlobal("fetch", fetch);
+  const seen = new Set<string | null>();
+  const unsubscribe = store.subscribe(() => seen.add(store.getState().match.matchRunId));
+  online = true;
+  store.dispatch(connectToMatch("demo"));
+  await vi.waitFor(() => expect(urls).toHaveLength(1));
+  unsubscribe();
+  expect(open).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(urls[0]).toContain("since=36542");
+  expect(seen).toEqual(new Set([null, "now"]));
 });
 it("uses the install event only on request and hides the action after installation", () => {
   render(<Header compact={false} />);

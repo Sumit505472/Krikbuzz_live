@@ -81,9 +81,9 @@ describe("snapshot, connection and application cursor", () => {
       }
       return Response.json(snapshot());
     });
-    const subscription = store.dispatch(matchApi.endpoints.getSummaries.initiate("demo"));
+    const subscription = store.dispatch(matchApi.endpoints.getSummaries.initiate({ matchId: "demo" }));
     await subscription.unwrap();
-    const headline = () => matchApi.endpoints.getSummaries.select("demo")(state()).data?.summaries[0].headline;
+    const headline = () => matchApi.endpoints.getSummaries.select({ matchId: "demo" })(state()).data?.summaries[0].headline;
     try {
       socket.send({ type: "summary_update", matchId: "demo", summaryId: "s",
         summaryType: "INNINGS_1", source: "AI", status: "COMPLETED" });
@@ -131,6 +131,7 @@ describe("snapshot, connection and application cursor", () => {
   it("recovers a gap using a single replacement socket and ignores stale events", async () => {
     const first = await connect();
     const late = first.onmessage;
+    fetchMock.mockResolvedValueOnce(Response.json(snapshot(43)));
     first.send(ball(43));
     first.send(ball(44));
     await waitForSockets(2);
@@ -141,24 +142,38 @@ describe("snapshot, connection and application cursor", () => {
     latest().onopen?.();
     latest().send(ball(41));
     latest().send(ball(42));
+    expect(state().match.lastProcessedSeq).toBe(40);
     expect(state().connection.status).toBe("SYNCING");
     latest().send(ball(43));
     expect(state().connection.status).toBe("LIVE");
     expect(state().match.recentDeliveries.map((item) => item.seq)).toEqual([40, 41, 42, 43]);
   });
 
-  it("uses REST only after the same gap recurs and validates replay order", async () => {
+  it("uses a bounded snapshot after a repeated gap without an unbounded balls query", async () => {
     const first = await connect();
+    fetchMock.mockResolvedValueOnce(Response.json(snapshot(43)));
     first.send(ball(43));
     await waitForSockets(2);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    fetchMock.mockResolvedValueOnce(Response.json({ balls: [ball(41), ball(42), ball(43)] }));
+    fetchMock.mockResolvedValueOnce(Response.json(snapshot(43)));
     latest().onopen?.();
     latest().send(ball(43));
     await waitForSockets(3);
-    expect((fetchMock.mock.calls[1][0] as Request).url).toContain("/balls?since=40");
+    expect(fetchMock.mock.calls.every(([request]) => (request as Request).url.endsWith("/matches/demo"))).toBe(true);
     expect(latest().since).toBe(43);
     expect(state().match.lastProcessedSeq).toBe(43);
+  });
+
+  it("batches commits racing the upgrade and marks only the subsequent live ball for animation", async () => {
+    const socket = await connect();
+    socket.send({ type: "replay", throughSeq: 42 });
+    socket.send(ball(41, { isWicket: true }));
+    expect(state().match.lastProcessedSeq).toBe(40);
+    socket.send(ball(42));
+    expect(state().match.recentDeliveries.map(b => b.seq)).toEqual([40, 41, 42]);
+    expect(state().match.liveSeq).toBeUndefined();
+    socket.send(ball(43));
+    expect(state().match.liveSeq).toBe(43);
+    expect(MockSocket.all).toHaveLength(1);
   });
 
   it("rejects late player refreshes after newer frames and coalesces a burst", async () => {
@@ -239,12 +254,13 @@ describe("connection recovery", () => {
     await vi.advanceTimersByTimeAsync(999);
     expect(MockSocket.all).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
+    await waitForSockets(2);
     expect(latest().since).toBe(41);
     latest().drop(code);
     await vi.advanceTimersByTimeAsync(1999);
     expect(MockSocket.all).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(1);
-    expect(MockSocket.all).toHaveLength(3);
+    await waitForSockets(3);
   });
 
   it("uses a snapshot boundary to track reconnect progress without skipping missing balls", async () => {
@@ -261,22 +277,36 @@ describe("connection recovery", () => {
     expect(state().connection.status).toBe("SYNCING");
     latest().send(ball(42));
     expect(state().connection.status).toBe("LIVE");
+    expect(state().match.striker).toEqual(snapshot(42).currentInnings!.striker);
+    expect(state().match.liveSeq).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps syncing when replay beats the reconnect snapshot response", async () => {
-    await connect();
-    let finish!: (response: Response) => void;
-    fetchMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  it("rechecks the head if in-place recovery exceeds the batch limit", async () => {
+    const first = await connect();
+    fetchMock.mockResolvedValueOnce(Response.json(snapshot(25310)));
+    first.send({ type: "replay", throughSeq: 25310 });
+    await waitForSockets(2);
+    expect(first.closed).toBe(true);
+    expect(latest().since).toBe(25310);
+    expect(state().match.recentDeliveries.map(b => b.seq)).toEqual([25310]);
+  });
+
+  it.each([[36542, "run1"], [41, "run2"]] as const)("jumps to the head for a long gap or run change at %i", async (seq, run) => {
+    const first = await connect();
+    const head = snapshot(seq);
+    head.currentMatchRunId = run;
+    head.last12Deliveries = [ball(seq, { matchRunId: run })];
+    fetchMock.mockResolvedValueOnce(Response.json(head));
     store.dispatch(reconnectToMatch());
     await waitForSockets(2);
+    expect(first.closed).toBe(true);
+    expect(latest().since).toBe(seq);
+    expect(state().match.recentDeliveries.map(b => b.seq)).toEqual([seq]);
+    expect(state().match.liveSeq).toBeUndefined();
     latest().onopen?.();
-    await vi.advanceTimersByTimeAsync(10);
-    latest().send(ball(41));
-    expect(state().match.lastProcessedSeq).toBe(41);
-    expect(state().connection.status).toBe("SYNCING");
-    finish(Response.json(snapshot(40)));
-    await vi.waitFor(() => expect(state().connection.status).toBe("LIVE"));
-    expect(state().match.score).toEqual(ball(41).score);
+    expect(state().connection.status).toBe("LIVE");
   });
 
   it("displays a saved score offline but opens from the fresh server cursor", async () => {
